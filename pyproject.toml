@@ -1,0 +1,41 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mikes-picks"
+version = "0.1.0"
+description = "MLS prediction models and Kalshi market signals"
+readme = "AGENTS.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas",
+    "numpy",
+    "scikit-learn",
+    "scipy",
+    "httpx",
+    "supabase",
+    "pydantic",
+    "pydantic-settings",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.hatch.build.targets.wheel]
+packages = [
+    "src/ingestion",
+    "src/features",
+    "src/models",
+    "src/markets",
+    "src/signals",
+    "src/backtest",
+]
+force-include = { "src/settings.py" = "settings.py", "src/logging_config.py" = "logging_config.py" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
