@@ -1,0 +1,23 @@
+# Secrets — never commit credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Data & model artifacts (large / regenerable)
+data/raw/
+data/cache/
+*.parquet
+models/*.pkl
+models/*.joblib
+
+# OS / editor
+.DS_Store
