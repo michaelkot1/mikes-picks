@@ -5,13 +5,6 @@ from pathlib import Path
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_SECRET_FIELDS = (
-    "supabase_secret_key",
-    "kalshi_api_key",
-    "kalshi_private_key",
-    "soccer_api_key",
-)
-
 
 class Settings(BaseSettings):
     """Server-side credentials and service endpoints for ingestion and modeling."""
