@@ -47,6 +47,47 @@ def test_load_settings_from_env_file(env_file: Path) -> None:
     assert settings.soccer_api_key.get_secret_value() == FAKE_SOCCER_API_KEY
 
 
+def test_supabase_url_derived_from_project_id(tmp_path: Path) -> None:
+    env_file = tmp_path / "project-id.env"
+    env_file.write_text(
+        "\n".join(
+            [
+                "supabase_project_id=exampleprojectref",
+                f"supabase_secret_key={FAKE_SUPABASE_SECRET}",
+                f"kalshi_api_key={FAKE_KALSHI_API_KEY}",
+                f'kalshi_private_key="{FAKE_KALSHI_PRIVATE_KEY}"',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    settings = load_settings(_env_file=env_file)
+
+    assert settings.supabase_url == "https://exampleprojectref.supabase.co"
+
+
+def test_explicit_supabase_url_wins_over_project_id(tmp_path: Path) -> None:
+    env_file = tmp_path / "both-keys.env"
+    env_file.write_text(
+        "\n".join(
+            [
+                f"supabase_url={FAKE_SUPABASE_URL}",
+                "supabase_project_id=otherprojectref",
+                f"supabase_secret_key={FAKE_SUPABASE_SECRET}",
+                f"kalshi_api_key={FAKE_KALSHI_API_KEY}",
+                f'kalshi_private_key="{FAKE_KALSHI_PRIVATE_KEY}"',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    settings = load_settings(_env_file=env_file)
+
+    assert settings.supabase_url == FAKE_SUPABASE_URL
+
+
 def test_soccer_api_key_optional(tmp_path: Path) -> None:
     env_file = tmp_path / "optional-soccer.env"
     _write_env_file(env_file, include_soccer_key=False)

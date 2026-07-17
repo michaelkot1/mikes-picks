@@ -39,8 +39,8 @@ When two approaches are close, default to the simpler, more interpretable one an
 
 - **Kalshi API** — live prediction-market data (prices, order books) for MLS soccer markets; also the eventual execution venue. Auth is an API key + RSA private key (both in `.env`).
 - **Supabase (Postgres)** — storage for historical match-up data and engineered features; fast reads at prediction time. Keys in `.env`; the service-role key is server-side only.
-- **Soccer history API** — source of historical MLS match data. The specific provider is not yet finalized — record it in `.env.example` and here once chosen.
-- Language, ML libraries, and runtime tooling are decided in `PLAN.md` (forthcoming). Don't introduce new dependencies ad hoc; propose them as part of a plan/task.
+- **Soccer history API** — **Bzzoiro Sports Data (BSD)**, MLS `league_id=18`; source of MLS match data (currently 2025 event coverage; older seasons listed but empty). Auth is a single key in `.env` as `soccer_api_key` (header `Authorization: Token …`); decision record in `PLAN.md` §3a. Previous candidate: API-Football (API-Sports). *(NOTE: pending owner sign-off — `AGENTS.md` changes require owner approval; this bullet records the provider switch and awaits confirmation.)*
+- Language, ML libraries, and runtime tooling are decided in `PLAN.md`. Don't introduce new dependencies ad hoc; propose them as part of a plan/task.
 
 ## Project structure
 

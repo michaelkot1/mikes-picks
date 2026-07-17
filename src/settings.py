@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,11 +15,23 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    # M0-3 contract prefers supabase_url; supabase_project_id is accepted as a
+    # fallback (the hosted URL is always https://<project_id>.supabase.co).
     supabase_url: str
+    supabase_project_id: str | None = None
     supabase_secret_key: SecretStr
     kalshi_api_key: SecretStr
     kalshi_private_key: SecretStr
     soccer_api_key: SecretStr | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_supabase_url(cls, data: object) -> object:
+        if isinstance(data, dict) and not data.get("supabase_url"):
+            project_id = data.get("supabase_project_id")
+            if project_id:
+                data["supabase_url"] = f"https://{project_id}.supabase.co"
+        return data
 
     def __repr__(self) -> str:
         return (

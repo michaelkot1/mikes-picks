@@ -4,9 +4,9 @@ Work items per milestone, derived from `PLAN.md`. Work **top-down within the
 current milestone**; check items off as they are completed. One task ≈ one
 focused PR where practical. Reference task IDs in commits/PRs.
 
-**Current milestone: M0 — Bootstrap.**
+**Current milestone: M1 — Soccer data → Supabase.**
 
-## M0 — Bootstrap *(current)*
+## M0 — Bootstrap *(complete)*
 
 - [x] **M0-1** Create `pyproject.toml` managed by `uv` (Python 3.11+); add
   core deps: `pandas`, `numpy`, `scikit-learn`, `scipy`, `httpx`, `supabase`,
@@ -34,24 +34,49 @@ focused PR where practical. Reference task IDs in commits/PRs.
 
 ## M1 — Soccer data → Supabase
 
-- [ ] **M1-1** Time-boxed spike (≤1 day): evaluate candidate soccer history
+- [x] **M1-1** Time-boxed spike (≤1 day): evaluate candidate soccer history
   API providers on MLS coverage (seasons back, fields available), data
   quality, cost, rate limits, and license. Record the decision + runner-up in
   `PLAN.md` and `AGENTS.md`, and add the real key name to `.env.example`.
   **Gate: no bulk ingestion before this is settled.**
-- [ ] **M1-2** Supabase migration (CLI) for `teams` and `matches` per the
+  *Done (revised):* Bzzoiro Sports Data (BSD), MLS `league_id=18`; previous
+  candidate API-Football (API-Sports). Recorded in `PLAN.md` §3a,
+  `AGENTS.md`, `.env.example` (`soccer_api_key`, `Authorization: Token`).
+  Available MLS **event** coverage currently starts at 2025 (season metadata
+  older years is empty). **AGENTS.md wording pending owner sign-off.**
+- [x] **M1-2** Supabase migration (CLI) for `teams` and `matches` per the
   `PLAN.md` §4 data model, including provider external ids for idempotent
   upserts and a team-alias structure for cross-source name matching.
   *Verify:* migration applies cleanly to a fresh project.
-- [ ] **M1-3** Provider-abstracted ingestion interface in `src/ingestion/`
+  *Done:* `supabase/migrations/20260716224431_create_teams_and_matches.sql`
+  (teams, team_aliases, matches, RLS, no anon/auth grants).
+  *Verify:* `supabase start` then `supabase db reset --local --no-seed`
+  applied migration successfully on local stack (tables + RLS confirmed).
+- [x] **M1-3** Provider-abstracted ingestion interface in `src/ingestion/`
   (fetch → normalize → upsert), with the chosen provider as the first
   implementation. *Verify:* unit tests with recorded/fixture responses.
-- [ ] **M1-4** Backfill historical MLS seasons (target per M1-1 coverage).
+  *Done (revised):* `providers/base.py` interface + `providers/bzzoiro.py`
+  (API-Football adapter removed); fixture-based tests cover normalization,
+  offset/limit pagination, retry/rate-limit behavior, repository upsert
+  ordering + ambiguity handling, pipeline dry-run, and CLI smoke — no live
+  API calls in unit tests.
+- [x] **M1-4** Backfill historical MLS seasons (target per M1-1 coverage).
   *Verify:* dry-run ingest N seasons; re-run produces zero duplicates; row
   counts and spot-checked scores match a public source.
-- [ ] **M1-5** Sketch the freshness job (keep recent results current):
+  *Done (2026-07-17, coverage-limited):* Provider switched to Bzzoiro.
+  Available MLS events are **2025 only** (540 fixtures). Dry-run + live
+  upsert + idempotent re-run completed (`matches` stayed at 540; teams/
+  aliases 30). Five public-source score spot checks passed. Recorded in
+  `docs/m1_backfill_validation.md`. Original N=7 (2019–2025) blocked by
+  empty provider history for 2019–2024 — revisit when Bzzoiro fills those
+  seasons.
+- [x] **M1-5** Sketch the freshness job (keep recent results current):
   document trigger cadence and mechanism (cron / Supabase scheduled function)
   — implementation may slip to M2. *Verify:* design note reviewed.
+  *Done:* design in `PLAN.md` §3b — daily external scheduled invocation of
+  the same Python ingestion path (not a duplicated Edge Function), full
+  current-season re-fetch window, idempotent upserts, retry + observability
+  notes. Implementation deferred to M2; design awaiting owner review.
 
 ## M2 — Features
 
@@ -143,7 +168,17 @@ focused PR where practical. Reference task IDs in commits/PRs.
   `supabase_anon_key`, `supabase_publishable_key`, `supabase_service_role_key`,
   and `supabase_project_id`. Owner should align their real `.env` to
   `.env.example` before M1.
-- Soccer history API provider TBD — tracked as **M1-1**; blocks all bulk
-  ingestion.
+- **M1-1 revised:** Bzzoiro Sports Data (BSD) is the soccer history
+  provider (`league_id=18`, key name `soccer_api_key`). API-Football is the
+  previous candidate. The `AGENTS.md` edit needs owner sign-off.
+- **M1-2 local verification:** passed — migration applied via
+  `supabase db reset --local --no-seed` after `supabase start`;
+  `teams` / `team_aliases` / `matches` present with RLS enabled. Remote
+  project also received the migration via `supabase db push` (2026-07-17).
+- **M1-4 done for available coverage (2026-07-17):** Bzzoiro backfill of MLS
+  2025 loaded 540 matches (30 teams / 30 aliases); idempotent re-run added
+  zero rows; five spot checks passed. See
+  `docs/m1_backfill_validation.md`. Historical depth still short of the
+  original N=7 plan until the provider exposes 2019–2024 events.
 - `SPEC.md` does not exist yet (owner-owned). Tasks that need product
   decisions (M5-5, M6-1) are blocked on it.

@@ -1,0 +1,37 @@
+{
+  "count": 4,
+  "next": null,
+  "previous": "https://sports.bzzoiro.com/api/v2/events/?league_id=18&season_id=159&limit=2&offset=0",
+  "results": [
+    {
+      "id": 5300,
+      "league_id": 18,
+      "season_id": 159,
+      "home_team_id": 280,
+      "away_team_id": 281,
+      "home_team": "LA Galaxy",
+      "away_team": "Seattle Sounders",
+      "event_date": "2025-04-01T23:00:00Z",
+      "status": "postponed",
+      "home_score": null,
+      "away_score": null,
+      "venue_id": 201,
+      "round_number": 5
+    },
+    {
+      "id": 5301,
+      "league_id": 18,
+      "season_id": 159,
+      "home_team_id": 281,
+      "away_team_id": 280,
+      "home_team": "Seattle Sounders",
+      "away_team": "LA Galaxy",
+      "event_date": "2025-04-08T02:30:00+00:00",
+      "status": "finished",
+      "home_score": 2,
+      "away_score": 0,
+      "venue": {"id": 202, "name": "Lumen Field", "city": "Seattle"},
+      "round_number": 6
+    }
+  ]
+}

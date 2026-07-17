@@ -87,7 +87,8 @@ Kalshi API ──▶ src/markets/ (prices, ──────▶  ▼
 ### Folder layout (created as milestones need them, not up front)
 
 - `src/ingestion/` — soccer history API → Supabase; idempotent, provider
-  abstracted behind an interface so the TBD vendor is swappable.
+  abstracted behind an interface (Bzzoiro Sports Data is the first implementation)
+  so the vendor stays swappable.
 - `src/features/` — leakage-safe pre-game feature builds reading Supabase.
 - `src/models/` — Elo, Poisson/Dixon–Coles, GBDT challenger, calibration.
 - `src/markets/` — Kalshi client (auth, market discovery, prices, order
@@ -112,10 +113,64 @@ Kalshi API ──▶ src/markets/ (prices, ──────▶  ▼
   — no hand-edited tables.
 - **Kalshi** access via a thin client wrapper; auth is API key + RSA private
   key, both read from `.env` and never logged.
-- **Soccer history API: provider is TBD.** M1 opens with a short,
-  time-boxed decision spike (coverage, cost, rate limits, license) before any
-  bulk ingestion. The ingestion interface keeps the swap cheap if the first
-  choice disappoints.
+- **Soccer history API: Bzzoiro Sports Data (BSD) — settled after M1 provider switch.** MLS is
+  `league_id=18`; auth is a single key in `.env` as `soccer_api_key` (header
+  `Authorization: Token …`). Decision detail lives in §3a below. The ingestion
+  interface stays provider-abstracted (`src/ingestion/providers/base.py`) so a
+  future swap remains cheap.
+
+### 3a. Soccer history provider decision (M1-1, revised)
+
+**Winner: Bzzoiro Sports Data (BSD), MLS `league_id=18`.**
+**Previous candidate / runner-up: API-Football (API-Sports).** Also considered earlier: football-data.org, TheSportsDB.
+
+| Criterion | Bzzoiro Sports Data (BSD) | API-Football (API-Sports) | football-data.org |
+| --- | --- | --- | --- |
+| MLS depth | MLS `league_id=18`; season *metadata* back to ~2008, but **event rows currently only for 2025–2026** (verified 2026-07-17) | MLS `league_id=253` with deep historical fixtures | MLS not in free tier |
+| Required fields | Stable event & team IDs, home/away names + IDs, UTC `event_date`, season year via `/seasons/`, status enum, scores; venue name often only on detail (list has `venue_id`) | Full fixture/team/venue/status set | Similar where covered |
+| Auth / base URL | `Authorization: Token <key>`; `https://sports.bzzoiro.com`; list via `/api/v2/events/` | `x-apisports-key`; `v3.football.api-sports.io` | Paid for MLS |
+| Cost / rate limits | Free football API; docs claim no hard daily quota (still handle 429 with backoff) | Free tier ~100 req/day | Paid for MLS |
+
+**Why Bzzoiro wins (owner decision):** chosen as the system’s soccer history source; free football access, Token auth, offset/limit pagination, and stable external IDs for idempotent upserts. API-Football remains the documented previous candidate (deeper historical MLS fixtures on paper, but free-tier rate limits and the owner elected to switch).
+
+**Season range (revised): currently N=1, season 2025 only.** The original M1-1 target was N=7 (2019–2025) for walk-forward depth. Against live Bzzoiro data, `/api/v2/events/?league_id=18&season_id=…` returns **0 events for 2019–2024** and ~540 finished events for 2025 (plus 2026 upcoming). Encoded as `DEFAULT_BACKFILL_SEASONS = [2025]` in `src/ingestion/pipeline.py`. Expand the default when older seasons gain event rows.
+
+### 3b. Freshness job design (M1-5 — design settled, implementation may defer to M2)
+
+Keeps recent results current after the historical backfill.
+
+- **Cadence.** Daily at ~09:00 UTC (after the last West Coast kickoffs
+  finish), plus optionally a second run ~06:00 UTC during the season.
+  Match-day minute-level freshness is *not* a goal — pre-game modeling needs
+  results, not live scores.
+- **Scheduler.** External scheduled invocation of the **same Python
+  ingestion path** the backfill CLI uses (`python -m ingestion.cli backfill
+  --seasons <current>`): a cron/scheduled runner (GitHub Actions cron,
+  a small VM cron, or any job runner) with `.env` provided via the runner's
+  secret store. **Do not** re-implement fetch/normalize/upsert logic inside a
+  Supabase Edge Function — duplicating the pipeline in Deno/TS invites drift;
+  Supabase stays the system of record, not the compute host for ingestion.
+- **Overlap / re-fetch window.** Each run re-fetches the **current season in
+  full** (a season is one paginated request set, well within rate limits).
+  That naturally re-covers postponements rescheduled weeks later, late score
+  corrections, and status transitions (NS → FT, PST → rescheduled). No
+  incremental cursor to get wrong.
+- **Idempotent re-fetch.** Upserts keyed on `(source_provider, external_id)`
+  — re-runs update `status`/`scores`/`kickoff_at` in place; append-only
+  writes are forbidden for match data. A re-run with no upstream changes
+  produces zero new rows.
+- **Retries.** In-process: the provider client already retries 429/5xx/
+  timeouts with exponential backoff honoring `Retry-After`. Job-level: one
+  scheduled retry ~1h later on nonzero exit; after that, alert rather than
+  hammer the API.
+- **Observability.** Each run logs an `IngestSummary` (fixtures fetched,
+  matches upserted, ambiguous-team skips) as its final line; the scheduler
+  records exit status. Alert on: nonzero exit, `skipped_ambiguous_teams > 0`,
+  or zero fixtures fetched in-season (likely provider/auth breakage).
+  Secrets never appear in logs (enforced by settings redaction + tests).
+- **Secret handling.** `soccer_api_key` and `supabase_secret_key` come from
+  the scheduler's secret store into env vars at runtime; nothing on disk in
+  the repo, nothing in logs.
 
 ## 4. Data model sketch (logical, not DDL)
 
@@ -143,7 +198,7 @@ High-level entities; concrete SQL DDL is an M1 deliverable via migrations.
 
 Ordered; each has explicit exit criteria. Work items live in `TASKS.md`.
 
-### M0 — Bootstrap *(current)*
+### M0 — Bootstrap *(complete)*
 
 Repo becomes a real Python project. Git is already initialized.
 
@@ -159,16 +214,18 @@ Repo becomes a real Python project. Git is already initialized.
 
 ### M1 — Soccer data → Supabase
 
-- Time-boxed provider spike: evaluate candidate soccer history APIs on MLS
-  coverage depth, data quality, cost, rate limits, license; record the
-  decision in `PLAN.md`, `AGENTS.md`, and `.env.example`.
+- ~~Time-boxed provider spike~~ **done / revised** — Bzzoiro Sports Data (BSD)
+  is the current winner (MLS `league_id=18`); API-Football was the previous
+  candidate. Recorded in §3a, `AGENTS.md`, and `.env.example` (`soccer_api_key`).
+  Available MLS event history currently starts at 2025 (not 2019–2025).
 - Supabase migrations for `teams` and `matches`; idempotent historical
-  ingestion (upsert on provider external id) for several MLS seasons; sketch
-  of a freshness job for keeping results current (implementation can slip to
-  M2 if needed).
-- **Exit criteria:** N seasons of MLS matches in Supabase; re-running
+  ingestion (upsert on provider external id) for available MLS seasons
+  (currently 2025; expand when provider fills older years); freshness
+  job design in §3b (implementation may slip to M2).
+- **Exit criteria:** 7 seasons of MLS matches in Supabase; re-running
   ingestion produces zero duplicates; row counts and spot checks validated
-  against a public source.
+  against a public source (validation record:
+  `docs/m1_backfill_validation.md`).
 
 ### M2 — Features
 
@@ -257,8 +314,8 @@ Mirrors `AGENTS.md` and `agents/sports-ml-specialist.md`:
 
 **Open questions**
 
-- Soccer history API provider (M1 decision gate — do not bulk-ingest before
-  it is settled and recorded).
+- ~~Soccer history API provider~~ — settled: Bzzoiro Sports Data (BSD),
+  see §3a (API-Football retained as previous candidate).
 - Kalshi MLS market structure: which contract types exist (moneyline-style
   team-to-win, draw markets, totals), and whether draws are separately
   traded — determines the exact 1X2 → contract mapping. Discovery in M4.
