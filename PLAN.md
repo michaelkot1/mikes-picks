@@ -258,6 +258,35 @@ Repo becomes a real Python project. Git is already initialized.
   unmapped; market-implied probabilities derivable from snapshots (including
   fee handling).
 
+#### M4 discovery findings (2026-07-17)
+
+Live enumeration via `python -m markets discover` (captured in
+`docs/m4_market_discovery.json`, 279 open markets) shows these MLS series:
+
+| Series | Role | Notes |
+| --- | --- | --- |
+| `KXMLSGAME` | Per-match 1X2 | **Exactly 3 markets per event:** home team, away team, and `…-TIE` (draw). Titles share "X vs Y Winner?"; the YES subtitle distinguishes the outcome (`Tie` / team short name). |
+| `KXMLSTOTAL` | Totals | Multiple "over X.5 goals" ladders per event. |
+| `KXMLSSPREAD` | Spreads | "Team wins by more than X.5 goals" ladders. |
+| `KXMLSBTTS` | Both teams to score | One market per event (`…-BTTS`). |
+| `KXMLSCUP` / `KXMLSEAST` / `KXMLSWEST` | Season-long | Cup / conference winners — not match-mappable. |
+| `KXMLSJOIN` | Off-field | "Who will join MLS…" — classified `unknown`. |
+
+**Draw-market open question — resolved:** draws *are* separately traded on
+Kalshi. Every `KXMLSGAME` event lists a dedicated `…-TIE` contract alongside
+the two team-win contracts, so full 1X2 market-implied vectors can be formed
+without inventing a residual draw. Example tickers for one fixture:
+
+- `KXMLSGAME-26JUL22SJORL-SJ` (San Jose)
+- `KXMLSGAME-26JUL22SJORL-ORL` (Orlando)
+- `KXMLSGAME-26JUL22SJORL-TIE` (draw)
+
+Live snapshots store point-in-time quotes as `interval_minutes = 0` rows in
+`market_snapshots` (zero-width period; see migration
+`20260717203000_extend_market_snapshots_live.sql`). Kalshi currently returns
+fixed-point dollar fields (`yes_bid_dollars`, `orderbook_fp`, …); the client
+prefers those and still accepts legacy integer-cent shapes.
+
 ### M5 — Edge & signals
 
 - Compare model probabilities vs. market-implied probabilities on the
@@ -269,6 +298,12 @@ Repo becomes a real Python project. Git is already initialized.
 - **Exit criteria:** a paper-trade report over a meaningful window showing
   whether positive expected edge survives fees and realistic fills; a written
   go/no-go recommendation for M6.
+- **Status (2026-07-17):** code path landed (`src/signals/`, predictions /
+  edge_observations / paper ledger migration, settings-driven policies).
+  Written recommendation is provisional **no-go for M6** until owner
+  thresholds + meaningful mapped paper window exist — see
+  `docs/m5_go_no_go_recommendation.md`. Conservative signal/paper defaults
+  live in settings / `.env.example` (not product policy).
 
 ### M6 — Execution *(later/optional — gated on M5)*
 
@@ -316,9 +351,9 @@ Mirrors `AGENTS.md` and `agents/sports-ml-specialist.md`:
 
 - ~~Soccer history API provider~~ — settled: Bzzoiro Sports Data (BSD),
   see §3a (API-Football retained as previous candidate).
-- Kalshi MLS market structure: which contract types exist (moneyline-style
-  team-to-win, draw markets, totals), and whether draws are separately
-  traded — determines the exact 1X2 → contract mapping. Discovery in M4.
+- ~~Kalshi MLS market structure / draw markets~~ — settled in M4 discovery
+  findings above: `KXMLSGAME` events trade home / away / `TIE` plus separate
+  totals, spreads, and BTTS series.
 - `.env.example` key-name typo (`supbase_pubishable_key`) and overall naming
   convention — settle as part of the M0 settings contract.
 - Bankroll sizing and risk policy — deferred, owner decision, `SPEC.md`.

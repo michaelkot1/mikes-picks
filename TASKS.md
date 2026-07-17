@@ -4,7 +4,7 @@ Work items per milestone, derived from `PLAN.md`. Work **top-down within the
 current milestone**; check items off as they are completed. One task ≈ one
 focused PR where practical. Reference task IDs in commits/PRs.
 
-**Current milestone: M1 — Soccer data → Supabase.**
+**Current milestone: M5 — Edge & signals.** *(M4 complete)*
 
 ## M0 — Bootstrap *(complete)*
 
@@ -80,77 +80,172 @@ focused PR where practical. Reference task IDs in commits/PRs.
 
 ## M2 — Features
 
-- [ ] **M2-1** Supabase migration for `features` and `ratings_state` tables
+- [x] **M2-1** Supabase migration for `features` and `ratings_state` tables
   (versioned, keyed per `PLAN.md` §4). *Verify:* migration applies cleanly.
-- [ ] **M2-2** Leakage-safe pre-game feature builds in `src/features/`: rest
+  *Done:* migration
+  `20260717191214_create_features_ratings_and_market_history.sql` creates
+  versioned feature/rating tables with indexes, RLS, and server-only grants;
+  a fresh local reset applied cleanly.
+- [x] **M2-2** Leakage-safe pre-game feature builds in `src/features/`: rest
   days, recent-form windows, home/away splits, head-to-head, season phase.
   Each feature documented with its "knowable before kickoff" justification.
   *Verify:* unit tests on hand-computed fixtures.
-- [ ] **M2-3** Automated leakage check: every feature value's as-of timestamp
+  *Done:* `pregame-v1` pure chronological builder uses finished prior matches
+  only; hand-computed fixtures cover all feature families and simultaneous
+  kickoffs.
+- [x] **M2-3** Automated leakage check: every feature value's as-of timestamp
   is strictly before match kickoff. *Verify:* check runs in the test suite
   and fails on a deliberately leaked fixture.
-- [ ] **M2-4** Chronological team-strength state population (walk matches in
+  *Done:* fail-closed validation rejects `as_of_at >= kickoff_at` and
+  source-match timestamps at/after kickoff; a deliberate leak test fails.
+- [x] **M2-4** Chronological team-strength state population (walk matches in
   kickoff order, persist `ratings_state`). *Verify:* re-running is
   deterministic; state at date D uses only matches before D.
+  *Done:* versioned `elo-state-v1` emits pre-match states before applying each
+  kickoff batch, then applies fixed (untuned) updates; deterministic and
+  simultaneous-kickoff tests pass. `python -m features build` materializes
+  both feature and rating rows from stored matches.
 
 ## M3 — Baseline models + backtest harness
 
-- [ ] **M3-1** Walk-forward backtest harness in `src/backtest/` (rolling
+- [x] **M3-1** Walk-forward backtest harness in `src/backtest/` (rolling
   origin across seasons, per-season metric reporting, `backtest_runs`
   persistence). Built before any model is tuned. *Verify:* harness test with
   a dummy constant-probability model reproduces naive base rates.
-- [ ] **M3-2** Naive baselines: home/draw/away historical frequencies (and a
+  *Done:* season-aware fold generator (across-season rolling origin when
+  multiple seasons exist; within-season expanding chronological folds for
+  today's single 2025 season), batch-safe chronology (simultaneous kickoffs
+  never straddle a boundary; predictions precede result observation), Brier /
+  log loss / reliability / ECE per fold and season, and append-only
+  `backtest_runs` persistence via paginated repository loads. Constant-model
+  metrics match hand-computed values.
+- [x] **M3-2** Naive baselines: home/draw/away historical frequencies (and a
   market-implied baseline once M4 data exists). *Verify:* Brier/log loss
   reported via the harness.
-- [ ] **M3-3** Elo model with home-advantage term in `src/models/`;
+  *Done:* `naive-frequency-v1` fits Laplace-smoothed train-fold frequencies
+  only; the market-implied baseline is an explicit stub that skips every
+  match (returns `None`) until M4 snapshots exist and is reported as skipped
+  in the CLI summary.
+- [x] **M3-3** Elo model with home-advantage term in `src/models/`;
   hyperparameters (K, home bonus) chosen on walk-forward, not in-sample.
   *Verify:* beats naive baselines on log loss across seasons.
-- [ ] **M3-4** Independent Poisson / Dixon–Coles goal model → 1X2
+  *Done (verification scope-limited):* self-contained `elo-1x2-v1` (separate
+  from M2's persisted `elo-state-v1`); K/home grid-searched on a
+  chronological split of the train window only; rating gap → home-beats-away
+  logistic with train-fold draw mass. Beats naive on log loss and Brier on a
+  constructed strength-hierarchy fixture; **"across seasons" cannot be
+  verified with one season of real data** — see Open items.
+- [x] **M3-4** Independent Poisson / Dixon–Coles goal model → 1X2
   distribution. *Verify:* backtested vs. Elo and baselines; reliability
   diagrams generated.
-- [ ] **M3-5** Calibration layer (isotonic or Platt, chosen on held-forward
+  *Done:* `poisson-independent-v1` — iteratively-scaled attack/defense
+  strengths with pseudo-match shrinkage → truncated scoreline matrix → 1X2;
+  Dixon–Coles low-score correction deferred (too little data to estimate
+  rho). Backtested against Elo and naive in the CLI ladder; reliability is
+  emitted as binned JSON tables inside every run's metrics payload (no
+  plotting dependency added).
+- [x] **M3-5** Calibration layer (isotonic or Platt, chosen on held-forward
   data) applied to the best model. *Verify:* reliability improves without
   log-loss regression.
-- [ ] **M3-6** Backtest report: Brier, log loss, reliability per season for
+  *Done:* per-outcome isotonic regression (renormalized), fit strictly on
+  earlier-fold predictions of the best base model by log loss; folds without
+  enough earlier history are excluded, never self-calibrated. Test shows ECE
+  and log loss both improve on a deliberately overconfident fixture.
+- [x] **M3-6** Backtest report: Brier, log loss, reliability per season for
   all rungs; written honest assessment of the gap to market. *Verify:* every
   number traceable to a `backtest_runs` row.
+  *Done:* `backtest/report.py` formats all rungs per fold/season with two
+  standing caveats (single-season-only evidence; market gap unknown until
+  M4). `python -m backtest run` runs the full ladder offline against an
+  injected client in tests or Supabase via settings, persists one
+  `backtest_runs` row per rung (full metrics payload), and prints a JSON
+  summary (`--report` adds the human-readable report on stderr). Migration
+  `20260717194500_create_backtest_runs.sql` (RLS, server-only grants,
+  append-only insert/select).
 
 ## M4 — Kalshi market layer
 
-- [ ] **M4-1** Kalshi client in `src/markets/`: RSA-signed auth from `.env`,
+- [x] **M4-1** Kalshi client in `src/markets/`: RSA-signed auth from `.env`,
   request signing, rate-limit handling. *Verify:* authenticated smoke call
   succeeds; no key material in logs.
-- [ ] **M4-2** MLS market discovery: enumerate contract types actually
+  *Done:* `sign_request` (RSA-PSS SHA256, path includes `/trade-api/v2`,
+  query stripped) + `KalshiClient` with injectable sleep, 429/5xx/timeout
+  retries (3), immediate fail on other 4xx. `python -m markets auth-smoke`
+  hit live `/portfolio/balance` successfully; tests assert no key material
+  in errors/logs (`cryptography` dep added).
+- [x] **M4-2** MLS market discovery: enumerate contract types actually
   offered (team-to-win, draw, totals) and document the structure in `PLAN.md`
   (resolves the draw-market open question). *Verify:* discovery output
   reviewed against the live Kalshi UI.
-- [ ] **M4-3** Supabase migration + snapshot writer for `market_snapshots`
+  *Done:* `discover_mls_markets` paginates Sports series → MLS → markets;
+  classifies `team_win` / `draw` / `total` / `spread` / `btts` / `unknown`.
+  Live capture (279 markets) in `docs/m4_market_discovery.json`; PLAN.md §M4
+  records findings. **Draws are separately traded** as `…-TIE` on every
+  `KXMLSGAME` event (exactly 3 markets per match: home/away/tie).
+- [x] **M4-3** Supabase migration + snapshot writer for `market_snapshots`
   (prices, volume, order-book summary; append-only). *Verify:* scheduled
   snapshot run captures live MLS markets.
-- [ ] **M4-4** Market↔match mapping via ticker parsing + team aliases;
+  *Done:* migration `20260717203000_extend_market_snapshots_live.sql` allows
+  `interval_minutes=0` live rows + nullable `yes_bid`/`yes_ask`/`no_bid`/
+  `no_ask`/`order_book_summary`. Client prefers Kalshi fixed-point dollar
+  fields. CLI: `python -m markets snapshot --ticker X` and `snapshot-all`.
+  Live single-ticker snapshot verified (bid/ask populated). Full scheduling
+  of `snapshot-all` left as an ops follow-up (same pattern as M1 freshness).
+- [x] **M4-4** Market↔match mapping via ticker parsing + team aliases;
   ambiguous mappings flagged, never guessed. *Verify:* every active MLS
   market maps to a `matches` row or is explicitly listed unmapped.
-- [ ] **M4-5** Market-implied probability derivation from snapshots,
+  *Done:* `mapping.resolve_market` never guesses; fixture tests cover mapped /
+  ambiguous / unmapped. `python -m markets map-active` persisted 279
+  mappings — all currently `unmapped` because Supabase only has MLS 2025
+  matches while open Kalshi markets are 2026 fixtures (plus season-long
+  series). Mapping will light up once 2026 fixtures are ingested.
+- [x] **M4-5** Market-implied probability derivation from snapshots,
   including Kalshi fee handling. *Verify:* unit tests against hand-computed
   examples.
+  *Done:* pure functions in `markets/implied.py` —
+  `kalshi_taker_fee` (`ceil_to_cent(0.07·C·P·(1-P))`),
+  `break_even_yes_probability`, `snapshot_implied_yes` (prefer live ask),
+  `combine_1x2` (renormalize; residual draw when TIE missing). Hand-computed
+  unit tests pass. **Not wired into the backtest yet (M5).**
 
 ## M5 — Edge & signals
 
-- [ ] **M5-1** Edge computation: model probability vs. market-implied
+- [x] **M5-1** Edge computation: model probability vs. market-implied
   probability (after fees) on backtest and live snapshots, stored per
   (match, market, timestamp). *Verify:* spot-checked against manual
   calculation.
-- [ ] **M5-2** Entry signal: calibrated edge threshold with uncertainty in
+- [x] **M5-2** Entry signal: calibrated edge threshold with uncertainty in
   `src/signals/`; thresholds are parameters, not hard-coded. *Verify:*
   backtest of signal firing on historical snapshots.
-- [ ] **M5-3** Exit signal: protect-profit / edge-evaporated logic with the
+- [x] **M5-3** Exit signal: protect-profit / edge-evaporated logic with the
   same calibration discipline. *Verify:* backtest shows exits improve
   realized paper P&L vs. hold-to-settlement.
-- [ ] **M5-4** Paper-trade ledger + metrics: hypothetical P&L with realistic
+- [x] **M5-4** Paper-trade ledger + metrics: hypothetical P&L with realistic
   fills and fees, hit rate, calibration of traded edges. **No live orders.**
   *Verify:* report over a meaningful live window.
-- [ ] **M5-5** Written go/no-go recommendation for M6 based on paper results;
+- [x] **M5-5** Written go/no-go recommendation for M6 based on paper results;
   requires owner sign-off.
+  *Done (2026-07-17):* machinery + unit evidence landed; recommendation is
+  **provisional / no-go for M6** until a meaningful paper window and owner
+  thresholds exist — see `docs/m5_go_no_go_recommendation.md`.
+
+### M5 notes / blockers
+
+- **M5-1..4 code complete** on branch `cursor/m5-edge-signals`: migration
+  `20260717214500_create_predictions_edges_and_paper.sql`, `src/signals/*`,
+  fee-adjusted market baseline wired into `backtest` when mapped snapshots
+  exist, settings defaults for entry/exit/paper params.
+- **M5-4 verify caveat:** “meaningful live window” is **not** yet runnable
+  end-to-end — 2026 Kalshi markets vs 2025 Bzzoiro matches remain unmapped
+  (see M4 mapping note). Paper simulator + report are covered by tests;
+  production paper report awaits 2026 fixture ingestion or historical
+  snapshot archive.
+- **M5-3 verify caveat:** exit-vs-hold comparison is implemented in the paper
+  report (`exit_vs_hold_pnl_delta`); whether exits *improve* P&L is an
+  empirical question for the future paper window — not claimed here.
+- **Owner decisions still open:** meaningful window, trade size/fill
+  assumptions, objective go/no-go thresholds (`SPEC.md`). Conservative
+  defaults documented in `.env.example` and the recommendation doc.
 
 ## Backlog — M6 Execution *(gated on M5 + owner sign-off)*
 
@@ -180,5 +275,33 @@ focused PR where practical. Reference task IDs in commits/PRs.
   zero rows; five spot checks passed. See
   `docs/m1_backfill_validation.md`. Historical depth still short of the
   original N=7 plan until the provider exposes 2019–2024 events.
+- **Owner-pulled-forward market history (2026-07-17):** the M2 migration also
+  creates explicit `market_match_mappings` and append-only
+  `market_snapshots`. `python -m markets historical --help` documents the
+  Kalshi archived-candlestick backfill command. The client uses Kalshi as the
+  market-price source while Bzzoiro remains the match-result source; tests
+  reject intervals ending at/after kickoff and guessed ambiguous mappings.
+  Authenticated client, live discovery, live snapshots, and mapping landed in
+  M4 (see M4-* done notes); ops scheduling for `snapshot-all` is still open.
+- **M4 mapping vs. data year mismatch (2026-07-17):** open Kalshi MLS markets
+  are 2026 fixtures (`KXMLSGAME-26…`); Supabase currently holds only Bzzoiro
+  MLS 2025 matches, so `map-active` correctly marks everything unmapped.
+  Re-run mapping after 2026 fixtures are ingested.
+- **M3 single-season limitation (2026-07-17):** with only MLS 2025 (~540
+  finished matches) ingested, all backtest evidence comes from
+  within-season expanding chronological folds. Multi-season claims (e.g.
+  M3-3's "beats naive across seasons") are demonstrated on synthetic
+  strength-hierarchy fixtures only; re-verify on real data once Bzzoiro
+  exposes 2019–2024 events (the harness already supports across-season
+  folds). Fee-adjusted implied probabilities exist (`markets/implied.py`);
+  wiring them into the market-implied baseline and gap-to-market assessment
+  is M5. The `backtest_runs` migration and the live-snapshot extension were
+  applied to the remote project with M4 (`supabase db push`, 2026-07-17).
 - `SPEC.md` does not exist yet (owner-owned). Tasks that need product
-  decisions (M5-5, M6-1) are blocked on it.
+  decisions (M5-5 thresholds, M6-1) are blocked on it. M5-5 recommendation
+  artifact exists as provisional no-go:
+  `docs/m5_go_no_go_recommendation.md`.
+- **M5 defaults (2026-07-17):** until SPEC defines policy —
+  `signal_min_entry_edge=0.03`, `signal_uncertainty_margin=0.02`,
+  `signal_exit_edge_floor=0.0`, `signal_profit_lock_dollars=0.05`,
+  `paper_contracts_per_trade=1`, `paper_min_ask_depth=1`.

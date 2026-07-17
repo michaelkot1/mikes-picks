@@ -17,6 +17,7 @@ dependencies = [
     "supabase",
     "pydantic",
     "pydantic-settings",
+    "cryptography>=49.0.0",
 ]
 
 [project.optional-dependencies]

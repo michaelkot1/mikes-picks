@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from pydantic import SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,7 +22,35 @@ class Settings(BaseSettings):
     supabase_secret_key: SecretStr
     kalshi_api_key: SecretStr
     kalshi_private_key: SecretStr
+    kalshi_api_base_url: str = "https://external-api.kalshi.com/trade-api/v2"
     soccer_api_key: SecretStr | None = None
+
+    # M5 signal / paper defaults — conservative placeholders until SPEC.md
+    # defines owner go/no-go thresholds, trade size, and meaningful window.
+    signal_min_entry_edge: float = Field(
+        default=0.03,
+        description="Min conservative edge (model lower bound − break-even) to enter",
+    )
+    signal_uncertainty_margin: float = Field(
+        default=0.02,
+        description="Subtracted from model prob to form the conservative lower bound",
+    )
+    signal_exit_edge_floor: float = Field(
+        default=0.0,
+        description="Exit when conservative edge falls to/below this (edge evaporated)",
+    )
+    signal_profit_lock_dollars: float = Field(
+        default=0.05,
+        description="Exit when unrealized P&L per contract reaches this (YES bid − fees − entry)",
+    )
+    paper_contracts_per_trade: int = Field(
+        default=1,
+        description="Hypothetical contracts per paper entry (owner decision pending)",
+    )
+    paper_min_ask_depth: int = Field(
+        default=1,
+        description="Reject entry fills when order_book_summary ask depth is below this",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -39,7 +67,14 @@ class Settings(BaseSettings):
             f"supabase_secret_key=SecretStr('**********'), "
             f"kalshi_api_key=SecretStr('**********'), "
             f"kalshi_private_key=SecretStr('**********'), "
-            f"soccer_api_key={self._secret_repr(self.soccer_api_key)})"
+            f"kalshi_api_base_url={self.kalshi_api_base_url!r}, "
+            f"soccer_api_key={self._secret_repr(self.soccer_api_key)}, "
+            f"signal_min_entry_edge={self.signal_min_entry_edge!r}, "
+            f"signal_uncertainty_margin={self.signal_uncertainty_margin!r}, "
+            f"signal_exit_edge_floor={self.signal_exit_edge_floor!r}, "
+            f"signal_profit_lock_dollars={self.signal_profit_lock_dollars!r}, "
+            f"paper_contracts_per_trade={self.paper_contracts_per_trade!r}, "
+            f"paper_min_ask_depth={self.paper_min_ask_depth!r})"
         )
 
     def __str__(self) -> str:
