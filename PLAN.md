@@ -306,7 +306,7 @@ prefers those and still accepts legacy integer-cent shapes.
   live in settings / `.env.example` (not product policy). Live execution is
   deferred to **M7** (not M6).
 
-### M6 — MLS prediction visibility + buy indicator *(current)*
+### M6 — MLS prediction visibility + buy indicator *(code-complete; ops pending — mapped 1X2)*
 
 Runnable MLS **decision board** — not live trading. Closes the gap between
 fitted models / paper machinery and a human-readable per-match view.
@@ -326,14 +326,62 @@ fitted models / paper machinery and a human-readable per-match view.
 - **Exit criteria:** owner can run documented commands and see a per-match
   board with calibrated model 1X2, market break-even, and clear BUY/PASS
   reasons for mapped upcoming fixtures. **No live Kalshi orders.**
+  As of 2026-07-26 on `cursor/m6-prediction-board`: Supabase project
+  `dbbwwdecpqqxuegeovpl` linked + migrations applied; full smoke pipeline
+  runs (ingest → features → predict → board with 258 scored fixtures).
+  **M6 exit not met yet** on the live mapped-board path — Kalshi
+  `KXMLSGAME` has no open/unopened markets (mapped 1X2 = 0). Two unblock
+  paths: (1) re-run `map-active` / board when game markets list, or
+  (2) a **settled Kalshi snapshot archive** (M6.5) that feeds paper/report
+  and can satisfy the M6→M7 “mapped evidence” gate if the owner accepts
+  archive candles as sufficient (owner decision — see Open Questions).
 
-### M7 — Execution *(later/optional — gated on paper evidence + owner sign-off)*
+### M7 — Execution *(later/optional — gated on research + paper evidence + owner sign-off)*
 
-- Order placement through Kalshi, position/risk limits, kill switches.
-- **Explicitly gated on** a meaningful mapped paper-trade window, owner
-  thresholds in `SPEC.md`, and sign-off on the M5 recommendation artifact
-  (`docs/m5_go_no_go_recommendation.md`). Bankroll and risk policy are
-  product decisions that belong in `SPEC.md` first.
+Live Kalshi order placement with risk limits and kill switches. **Research
+and paper gates come first** (phases A–F below); order-placement code
+(M7-2+) stays last and locked until gates clear (see `TASKS.md` M7).
+
+#### Betting research & gates *(before any order placement)*
+
+How betting is supposed to work, and what must be proven before live
+money. Phases are ordered; later phases consume artifacts from earlier
+ones. Work items: **M6.5-*** (archive unblock) and **M7-R*** (research)
+in `TASKS.md`, then **M7-0…5** (execution last).
+
+| Phase | What | Why |
+| --- | --- | --- |
+| **A** | Model-only chronological backtest (M3) | Quality gate for calibration / log loss vs naive + market when snapshots exist. Keep; does not prove trade P&L. |
+| **B** | Pre-M7 settled Kalshi archive | Discover settled MLS (focus `KXMLSGAME`) → map → bulk candles → `market_snapshots` → settlement-aware paper report. Unblocks evidence **without waiting** for open KXMLSGAME inventory. |
+| **C** | Entry-timing research | Sweep hours-to-kickoff vs always-enter-at-T / first-signal; feeds `SPEC.md` entry windows. |
+| **D** | Market-family priority | **v1:** `KXMLSGAME` 1X2. **v1.5:** BTTS + main totals from the same Poisson goal matrix (map + edge). Spreads later. Skip season-long `CUP` / `EAST` / `WEST` / `JOIN` for match betting. |
+| **E** | Exit / profit-protection | Evaluate protect-profit and edge-evaporated policies on the archive **before** live. |
+| **F** | Existing M7 gates | Paper report + `SPEC.md` thresholds/bankroll + written owner go → then execute CLI (`live_orders` still default false). |
+
+**Honest ceilings:** post-fee edge is usually narrow; anything that looks
+dramatically better is a probable bug or leak first. Archived candlesticks
+are a weaker fill proxy than a live book (spread/depth/slippage less
+faithful) — paper results on candles are necessary but not sufficient
+proof of live profitability. Confidence for BTTS / over-under is not
+“feel”; it is the same calibration + market-benchmark + paper discipline
+as 1X2, after those contracts are scored and mapped (phase D / M7-R2).
+
+- Order placement through Kalshi (`live_orders` default **false**; dry-run
+  mode); position/risk limits and kill switches enforced before every order.
+- Live monitoring: fills vs expected price, realized edge vs modeled edge;
+  append-only live ledger distinct from `paper_*`.
+- **Gates (all required before implementation past a gate checklist):**
+  M6 exit via mapped live board **or** owner-accepted settled archive
+  (M6.5) with settlement-aware paper attached to
+  `docs/m5_go_no_go_recommendation.md`; phases C–E research notes feeding
+  `SPEC.md` (entry timing, market families, exit policy); owner thresholds
+  + bankroll/risk policy in `SPEC.md`; written owner sign-off on the M5
+  recommendation (status ≠ provisional no-go). **Do not invent live
+  trading code until F clears.**
+- **Exit criteria:** position limits + kill switch covered by tests;
+  default path never places orders; ops runbook for enable/disable, key
+  rotation, and kill procedure; first supervised live session completed
+  before marking M7 done.
 
 ## 6. Evaluation standards (non-negotiable)
 
@@ -381,6 +429,17 @@ Mirrors `AGENTS.md` and `agents/sports-ml-specialist.md`:
 - `.env.example` key-name typo (`supbase_pubishable_key`) and overall naming
   convention — settle as part of the M0 settings contract.
 - Bankroll sizing and risk policy — deferred, owner decision, `SPEC.md`.
+- **Entry / exit thresholds and timing windows** — owner writes into
+  `SPEC.md` after M7-R1 / M7-R4 research (defaults in settings are not
+  product policy).
+- **v1 market families** — plan default is `KXMLSGAME` 1X2 only; owner
+  confirms whether v1.5 BTTS + main totals ship with or after first live
+  (M7-R3).
+- **Does settled candle archive alone satisfy M6 exit for M7 gating?** —
+  owner yes/no; live mapped board remains the stronger path when
+  KXMLSGAME is open. *(Still open as of 2026-07-26: M6.5 machinery +
+  thin archive paper attached to `docs/m5_go_no_go_recommendation.md`;
+  do not treat that attachment as an automatic yes.)*
 
 ## 8. Relationship to other documents
 

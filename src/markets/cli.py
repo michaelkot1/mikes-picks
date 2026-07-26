@@ -7,15 +7,27 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from datetime import datetime
-from typing import Any
+from typing import Any, Iterable
 
-from markets.discovery import discover_mls_markets
+from markets.archive import (
+    DEFAULT_INTERVAL_MINUTES,
+    DEFAULT_LOOKBACK_HOURS,
+    archive_mapped_candlesticks,
+)
+from markets.discovery import DiscoveredMarket, discover_mls_markets
 from markets.kalshi import KalshiClient, KalshiHistoricalClient
 from markets.mapping import resolve_markets
 from markets.models import MarketMatchMapping
 from markets.repository import MarketRepository
 from settings import Settings, load_settings
+
+# Per-match 1X2 series used by the prediction board (see PLAN.md § Kalshi).
+_GAME_SERIES_TICKER = "KXMLSGAME"
+_ONE_X_TWO_TYPES = frozenset({"team_win", "draw"})
+_GAME_INVENTORY_STATUSES = ("unopened", "open", "settled")
+_SETTLED_MAP_STATUSES = ("settled",)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,6 +54,10 @@ def build_parser() -> argparse.ArgumentParser:
     historical.add_argument("--mapping-note")
 
     sub.add_parser("auth-smoke", help="authenticated GET /portfolio/balance")
+    sub.add_parser(
+        "exchange-status",
+        help="GET /exchange/status (exchange_active / trading_active)",
+    )
 
     discover = sub.add_parser("discover", help="enumerate MLS markets")
     discover.add_argument(
@@ -64,6 +80,39 @@ def build_parser() -> argparse.ArgumentParser:
         "map-active",
         help="discover MLS markets and persist market-match mappings",
     )
+
+    sub.add_parser(
+        "map-settled",
+        help=(
+            "discover settled KXMLSGAME 1X2 markets and persist mappings "
+            "(default status=settled only)"
+        ),
+    )
+
+    archive = sub.add_parser(
+        "archive-settled",
+        help=(
+            "bulk candlestick archive for mapped settled KXMLSGAME 1X2 "
+            f"(default interval={DEFAULT_INTERVAL_MINUTES}m; end clamped "
+            "strictly before kickoff)"
+        ),
+    )
+    archive.add_argument(
+        "--interval",
+        type=int,
+        choices=(1, 60, 1440),
+        default=DEFAULT_INTERVAL_MINUTES,
+        help=f"candlestick period_interval minutes (default {DEFAULT_INTERVAL_MINUTES})",
+    )
+    archive.add_argument(
+        "--lookback-hours",
+        type=int,
+        default=DEFAULT_LOOKBACK_HOURS,
+        help=(
+            "hours of pre-kickoff history to request "
+            f"(default {DEFAULT_LOOKBACK_HOURS})"
+        ),
+    )
     return parser
 
 
@@ -85,6 +134,9 @@ def _dispatch(args: argparse.Namespace, settings: Settings) -> dict[str, Any]:
     if args.command == "auth-smoke":
         with _kalshi_client(settings) as client:
             return client.smoke_authenticated()
+    if args.command == "exchange-status":
+        with _kalshi_client(settings) as client:
+            return _summarize_exchange_status(client.get_exchange_status())
     if args.command == "discover":
         statuses = tuple(args.status) if args.status else ("open",)
         with _kalshi_client(settings) as client:
@@ -99,6 +151,10 @@ def _dispatch(args: argparse.Namespace, settings: Settings) -> dict[str, Any]:
         return _run_snapshot_all(settings)
     if args.command == "map-active":
         return _run_map_active(settings)
+    if args.command == "map-settled":
+        return _run_map_settled(settings)
+    if args.command == "archive-settled":
+        return _run_archive_settled(args, settings)
     raise ValueError(f"unknown command {args.command}")
 
 
@@ -176,25 +232,260 @@ def _run_map_active(settings: Settings) -> dict[str, Any]:
     repository = _repository(settings)
     with _kalshi_client(settings) as client:
         markets = discover_mls_markets(client, statuses=("open",))
+        game_inventory = _count_series_by_status(
+            client,
+            series_ticker=_GAME_SERIES_TICKER,
+            statuses=_GAME_INVENTORY_STATUSES,
+        )
     mappings = resolve_markets(
         markets,
         matches=repository.load_matches(),
         aliases=repository.load_team_aliases(),
     )
     repository.upsert_mappings(mappings)
+    return summarize_map_active(
+        markets,
+        mappings,
+        game_series_inventory=game_inventory,
+    )
+
+
+def _run_map_settled(settings: Settings) -> dict[str, Any]:
+    """Map settled KXMLSGAME markets only (not closed; not BTTS/totals series)."""
+    repository = _repository(settings)
+    with _kalshi_client(settings) as client:
+        discovered = discover_mls_markets(client, statuses=_SETTLED_MAP_STATUSES)
+        game_inventory = _count_series_by_status(
+            client,
+            series_ticker=_GAME_SERIES_TICKER,
+            statuses=_GAME_INVENTORY_STATUSES,
+        )
+    markets = [
+        market
+        for market in discovered
+        if market.series_ticker == _GAME_SERIES_TICKER
+        and market.contract_type in _ONE_X_TWO_TYPES
+    ]
+    mappings = resolve_markets(
+        markets,
+        matches=repository.load_matches(),
+        aliases=repository.load_team_aliases(),
+    )
+    repository.upsert_mappings(mappings)
+    summary = summarize_map_settled(
+        markets,
+        mappings,
+        game_series_inventory=game_inventory,
+    )
+    summary["status_filter"] = list(_SETTLED_MAP_STATUSES)
+    summary["series_filter"] = _GAME_SERIES_TICKER
+    return summary
+
+
+def _run_archive_settled(
+    args: argparse.Namespace, settings: Settings
+) -> dict[str, Any]:
+    repository = _repository(settings)
+    mappings = repository.load_mapped_1x2_mappings()
+    matches_by_id = {row.id: row for row in repository.load_matches()}
+    # Prefer signed client (retries) so live→historical candle routing is resilient.
+    with _kalshi_client(settings) as auth:
+        client = KalshiHistoricalClient(auth=auth)
+        return archive_mapped_candlesticks(
+            client=client,
+            repository=repository,
+            mappings=mappings,
+            matches_by_id=matches_by_id,
+            interval_minutes=args.interval,
+            lookback_hours=args.lookback_hours,
+            series_ticker=_GAME_SERIES_TICKER,
+        )
+
+
+def summarize_map_active(
+    markets: Iterable[DiscoveredMarket],
+    mappings: Iterable[MarketMatchMapping],
+    *,
+    game_series_inventory: dict[str, int] | None = None,
+    game_series_ticker: str = _GAME_SERIES_TICKER,
+) -> dict[str, Any]:
+    """JSON-friendly map-active summary with actionable empty-inventory notes.
+
+    Discovery defaults to ``status=open`` only. When mapped 1X2 is 0, the
+    ``blocker`` field distinguishes Kalshi inventory gaps from mapping bugs
+    (aliases / fixture dates) so exit loops stay short.
+    """
+    market_list = list(markets)
+    mapping_list = list(mappings)
+    by_series = dict(Counter(m.series_ticker for m in market_list))
     by_status: dict[str, int] = {}
-    for mapping in mappings:
+    for mapping in mapping_list:
         by_status[mapping.mapping_status] = by_status.get(mapping.mapping_status, 0) + 1
+    mapped_1x2 = sum(
+        1
+        for mapping in mapping_list
+        if mapping.mapping_status == "mapped"
+        and mapping.contract_type in _ONE_X_TWO_TYPES
+        and mapping.contract_outcome is not None
+    )
+    inventory = dict(game_series_inventory or {})
+    game_open_discovered = by_series.get(game_series_ticker, 0)
     return {
-        "markets_discovered": len(markets),
-        "mappings_upserted": len(mappings),
+        "markets_discovered": len(market_list),
+        "mappings_upserted": len(mapping_list),
         "by_status": by_status,
+        "by_series": by_series,
+        "mapped_1x2": mapped_1x2,
+        "game_series_ticker": game_series_ticker,
+        "game_series_open_discovered": game_open_discovered,
+        "game_series_inventory": inventory,
+        "blocker": _map_active_blocker(
+            mapped_1x2=mapped_1x2,
+            game_open_discovered=game_open_discovered,
+            inventory=inventory,
+            game_series_ticker=game_series_ticker,
+        ),
         "unmapped_tickers": [
-            m.market_ticker for m in mappings if m.mapping_status == "unmapped"
+            m.market_ticker for m in mapping_list if m.mapping_status == "unmapped"
         ],
         "ambiguous_tickers": [
-            m.market_ticker for m in mappings if m.mapping_status == "ambiguous"
+            m.market_ticker for m in mapping_list if m.mapping_status == "ambiguous"
         ],
+    }
+
+
+def summarize_map_settled(
+    markets: Iterable[DiscoveredMarket],
+    mappings: Iterable[MarketMatchMapping],
+    *,
+    game_series_inventory: dict[str, int] | None = None,
+    game_series_ticker: str = _GAME_SERIES_TICKER,
+) -> dict[str, Any]:
+    """JSON-friendly map-settled summary; unmapped tickers are always listed."""
+    market_list = list(markets)
+    mapping_list = list(mappings)
+    by_series = dict(Counter(m.series_ticker for m in market_list))
+    by_status: dict[str, int] = {}
+    for mapping in mapping_list:
+        by_status[mapping.mapping_status] = by_status.get(mapping.mapping_status, 0) + 1
+    mapped_1x2 = sum(
+        1
+        for mapping in mapping_list
+        if mapping.mapping_status == "mapped"
+        and mapping.contract_type in _ONE_X_TWO_TYPES
+        and mapping.contract_outcome is not None
+    )
+    inventory = dict(game_series_inventory or {})
+    settled_discovered = by_series.get(game_series_ticker, 0)
+    return {
+        "markets_discovered": len(market_list),
+        "mappings_upserted": len(mapping_list),
+        "by_status": by_status,
+        "by_series": by_series,
+        "mapped_1x2": mapped_1x2,
+        "game_series_ticker": game_series_ticker,
+        "game_series_settled_discovered": settled_discovered,
+        "game_series_inventory": inventory,
+        "blocker": _map_settled_blocker(
+            mapped_1x2=mapped_1x2,
+            settled_discovered=settled_discovered,
+            inventory=inventory,
+            game_series_ticker=game_series_ticker,
+        ),
+        "unmapped_tickers": [
+            m.market_ticker for m in mapping_list if m.mapping_status == "unmapped"
+        ],
+        "ambiguous_tickers": [
+            m.market_ticker for m in mapping_list if m.mapping_status == "ambiguous"
+        ],
+    }
+
+
+def _map_settled_blocker(
+    *,
+    mapped_1x2: int,
+    settled_discovered: int,
+    inventory: dict[str, int],
+    game_series_ticker: str,
+) -> str | None:
+    if mapped_1x2 > 0:
+        return None
+    settled_count = inventory.get("settled")
+    if settled_discovered == 0 and (settled_count is None or settled_count == 0):
+        return (
+            f"no_settled_{game_series_ticker.lower()}_markets: Kalshi returned "
+            f"0 settled {game_series_ticker} 1X2 markets for this window"
+        )
+    if settled_discovered == 0:
+        return (
+            f"no_{game_series_ticker.lower()}_in_settled_discovery: inventory "
+            f"shows settled={settled_count} but discovery filter returned none"
+        )
+    return (
+        f"{game_series_ticker.lower()}_settled_present_but_unmapped: settled "
+        f"{game_series_ticker} markets exist but none mapped to fixtures — "
+        "check team aliases and kickoff dates in Supabase"
+    )
+
+
+def _map_active_blocker(
+    *,
+    mapped_1x2: int,
+    game_open_discovered: int,
+    inventory: dict[str, int],
+    game_series_ticker: str,
+) -> str | None:
+    if mapped_1x2 > 0:
+        return None
+    open_count = inventory.get("open")
+    unopened_count = inventory.get("unopened")
+    if open_count == 0 and unopened_count == 0:
+        settled = inventory.get("settled")
+        settled_note = f", settled={settled}" if settled is not None else ""
+        return (
+            f"no_open_{game_series_ticker.lower()}_markets: Kalshi has 0 "
+            f"open/unopened {game_series_ticker} markets{settled_note}; "
+            "board 1X2 mapping waits on new game markets (not a filter bug)"
+        )
+    if game_open_discovered == 0:
+        return (
+            f"no_{game_series_ticker.lower()}_in_open_discovery: open MLS "
+            "markets exclude game 1X2; check series filter / status params"
+        )
+    return (
+        f"{game_series_ticker.lower()}_present_but_unmapped: open "
+        f"{game_series_ticker} markets exist but none mapped to fixtures — "
+        "check team aliases and kickoff dates in Supabase"
+    )
+
+
+def _count_series_by_status(
+    client: KalshiClient,
+    *,
+    series_ticker: str,
+    statuses: tuple[str, ...],
+) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for status in statuses:
+        markets = client.paginate(
+            "/markets",
+            items_key="markets",
+            params={"series_ticker": series_ticker, "status": status},
+        )
+        counts[status] = len(markets)
+    return counts
+
+
+def _summarize_exchange_status(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "exchange_active": payload.get("exchange_active"),
+        "trading_active": payload.get("trading_active"),
+        "intra_exchange_transfers_active": payload.get(
+            "intra_exchange_transfers_active"
+        ),
+        "exchange_estimated_resume_time": payload.get(
+            "exchange_estimated_resume_time"
+        ),
     }
 
 

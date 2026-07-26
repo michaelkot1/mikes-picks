@@ -1,11 +1,13 @@
-"""Fit 1X2 models on finished history and score upcoming pre-kickoff matches.
+"""Fit 1X2 models on finished history and score pre-kickoff targets.
 
 Leakage rules:
 * Fit uses finished matches only (scores known).
-* Targets are unfinished matches with kickoff strictly after ``as_of``.
+* Upcoming targets are unfinished matches with kickoff strictly after ``as_of``.
+* Archive targets use walk-forward folds (train on strictly earlier finished
+  matches only) so paper can score settled mapped fixtures chronologically.
 * ``predicted_at`` is always strictly before kickoff.
-* Optional isotonic calibration is fit on a chronological holdout of finished
-  matches (earlier train → later calibrate), never on upcoming fixtures.
+* Optional isotonic calibration is fit on a chronological holdout / earlier
+  folds, never on the row being scored.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Sequence
 
+from backtest.harness import FoldConfig, calibrate_run, generate_folds, run_backtest
 from features.builder import MatchRecord
 from models.base import Probabilities, match_outcome_index
 from models.calibration import OutcomeCalibrator, fit_outcome_calibrator
@@ -22,10 +25,14 @@ from models.poisson import PoissonModel
 from signals.models import Prediction
 
 ModelName = Literal["poisson", "elo"]
+PredictTargets = Literal["upcoming", "archive"]
 
 CALIBRATION_HOLD_FRACTION = 0.2
 MIN_FINISHED_FOR_FIT = 30
 _PREDICT_EPSILON = timedelta(seconds=1)
+# Default paper lead time: align with archive candle lookback so pre-kickoff
+# quotes can fire entries after a chronology-safe predicted_at.
+_ARCHIVE_PREDICT_LEAD = timedelta(hours=168)
 
 
 @dataclass(frozen=True)
@@ -37,6 +44,9 @@ class PredictResult:
     skipped_no_prob: int
     calibrated: bool
     predictions: list[Prediction]
+    targets: PredictTargets = "upcoming"
+    archive_scored: int = 0
+    fold_scheme: str | None = None
 
 
 def build_model(model_name: ModelName) -> EloModel | PoissonModel:
@@ -134,6 +144,128 @@ def fit_and_score(
         skipped_no_prob=skipped,
         calibrated=calibrator is not None,
         predictions=predictions,
+        targets="upcoming",
+        archive_scored=0,
+        fold_scheme=None,
+    )
+
+
+def fit_and_score_walk_forward(
+    matches: Sequence[MatchRecord],
+    *,
+    model_name: ModelName = "poisson",
+    target_match_ids: set[str] | None = None,
+    uncertainty_margin: float = 0.02,
+    calibrate: bool = True,
+    model_version: str | None = None,
+    source_run_key: str | None = None,
+    fold_config: FoldConfig | None = None,
+) -> PredictResult:
+    """Walk-forward score finished matches for settlement-aware paper.
+
+    Uses the M3 rolling-origin harness so each prediction is fit only on
+    strictly earlier finished history. When ``target_match_ids`` is set,
+    only those match ids are exported (typically mapped settled 1X2).
+    """
+    finished = sorted(
+        (match for match in matches if match.is_finished),
+        key=lambda match: (match.kickoff_at, match.id),
+    )
+    if len(finished) < MIN_FINISHED_FOR_FIT:
+        raise ValueError(
+            f"need at least {MIN_FINISHED_FOR_FIT} finished matches to fit, "
+            f"got {len(finished)}"
+        )
+
+    config = fold_config or FoldConfig()
+    folds = generate_folds(finished, config=config)
+    if not folds:
+        raise ValueError("no usable folds: not enough finished matches")
+    train_end_by_fold = {
+        fold.index: max(match.kickoff_at for match in fold.train)
+        for fold in folds
+    }
+    base_run = run_backtest(
+        lambda: build_model(model_name),
+        finished,
+        run_key=source_run_key or f"signals-archive-{model_name}",
+        config=config,
+        notes="M6.5 archive walk-forward predictions for paper",
+    )
+    run = base_run
+    calibrated = False
+    if calibrate:
+        try:
+            run = calibrate_run(
+                base_run,
+                run_key=f"{base_run.run_key}-calibrated",
+                notes="walk-forward isotonic on earlier folds only",
+            )
+            calibrated = True
+        except ValueError:
+            run = base_run
+            calibrated = False
+
+    version = model_version or (
+        _default_version(base_run.model_version, calibrated=calibrated)
+        if calibrated
+        else base_run.model_version
+    )
+
+    matches_by_id = {match.id: match for match in finished}
+    predictions: list[Prediction] = []
+    skipped = run.skipped_matches
+    for record in run.predictions:
+        if target_match_ids is not None and record.match_id not in target_match_ids:
+            continue
+        match = matches_by_id.get(record.match_id)
+        if match is None:
+            skipped += 1
+            continue
+        train_end = train_end_by_fold.get(record.fold_index)
+        if train_end is None:
+            skipped += 1
+            continue
+        # Chronology-safe issue time: after train history, early enough that
+        # archived pre-kickoff candles can still trigger paper entries.
+        earliest = train_end + _PREDICT_EPSILON
+        latest = match.kickoff_at - _PREDICT_EPSILON
+        preferred = match.kickoff_at - _ARCHIVE_PREDICT_LEAD
+        predicted_at = min(latest, max(earliest, preferred))
+        if predicted_at >= match.kickoff_at or predicted_at < earliest:
+            skipped += 1
+            continue
+        p_home, p_draw, p_away = record.probabilities
+        predictions.append(
+            Prediction(
+                match_id=record.match_id,
+                model_version=version,
+                predicted_at=predicted_at,
+                kickoff_at=match.kickoff_at,
+                p_home=p_home,
+                p_draw=p_draw,
+                p_away=p_away,
+                uncertainty_home=uncertainty_margin,
+                uncertainty_draw=uncertainty_margin,
+                uncertainty_away=uncertainty_margin,
+                fold_key=record.fold_key,
+                fold_index=record.fold_index,
+                feature_set_version="pregame-v1",
+                source_run_key=source_run_key or run.run_key,
+            )
+        )
+
+    return PredictResult(
+        model_name=model_name,
+        model_version=version,
+        finished_train=len(finished),
+        upcoming_scored=0,
+        skipped_no_prob=skipped,
+        calibrated=calibrated,
+        predictions=predictions,
+        targets="archive",
+        archive_scored=len(predictions),
+        fold_scheme=run.fold_scheme,
     )
 
 

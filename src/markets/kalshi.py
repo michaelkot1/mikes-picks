@@ -217,6 +217,19 @@ class KalshiClient:
             raise KalshiError("unexpected balance payload shape")
         return {"balance": payload.get("balance")}
 
+    def get_exchange_status(self) -> dict[str, Any]:
+        """GET /exchange/status — public per Kalshi docs (``security: []``).
+
+        Still signed with our client so one transport path covers all calls.
+        Key fields: ``exchange_active`` (False under maintenance / no state
+        changes) and ``trading_active`` (False outside trading hours or when
+        Kalshi pauses trading).
+        """
+        payload = self.get_json("/exchange/status")
+        if not isinstance(payload, dict):
+            raise KalshiError("unexpected exchange status payload shape")
+        return payload
+
     def fetch_market(self, ticker: str) -> dict[str, Any]:
         payload = self.get_json(f"/markets/{quote(ticker, safe='')}")
         market = payload.get("market") if isinstance(payload, dict) else None
@@ -290,25 +303,30 @@ class KalshiHistoricalClient:
         interval_minutes: int = 60,
         match_id: str | None = None,
     ) -> list[MarketSnapshot]:
+        """Fetch candlesticks from live or historical partition.
+
+        Recently settled markets often still live under
+        ``GET /markets/{ticker}/candlesticks``; older archived markets require
+        ``GET /historical/markets/{ticker}/candlesticks``. Try live first, then
+        historical on 404 (cutoff boundary).
+        """
         if interval_minutes not in VALID_INTERVALS:
             raise ValueError("interval_minutes must be 1, 60, or 1440")
         start = _as_utc(start_at)
         end = _as_utc(end_at)
         if start >= end:
             raise ValueError("start_at must precede end_at")
-        path = f"/historical/markets/{quote(ticker, safe='')}/candlesticks"
+        encoded = quote(ticker, safe="")
         params = {
             "start_ts": int(start.timestamp()),
             "end_ts": int(end.timestamp()),
             "period_interval": interval_minutes,
         }
-        if self._auth is not None:
-            payload = self._auth.get_json(path, params=params)
-        else:
-            assert self._client is not None
-            response = self._client.get(path, params=params)
-            response.raise_for_status()
-            payload = response.json()
+        payload = self._get_candlestick_payload(
+            live_path=f"/markets/{encoded}/candlesticks",
+            historical_path=f"/historical/markets/{encoded}/candlesticks",
+            params=params,
+        )
         response_ticker = str(payload.get("ticker") or ticker)
         return [
             _normalize_candlestick(
@@ -319,6 +337,47 @@ class KalshiHistoricalClient:
             )
             for raw in payload.get("candlesticks", [])
         ]
+
+    def _get_candlestick_payload(
+        self,
+        *,
+        live_path: str,
+        historical_path: str,
+        params: dict[str, Any],
+    ) -> dict[str, Any]:
+        last_error: Exception | None = None
+        for path in (live_path, historical_path):
+            try:
+                if self._auth is not None:
+                    return self._auth.get_json(path, params=params)
+                assert self._client is not None
+                response = self._client.get(path, params=params)
+                if response.status_code == 404:
+                    last_error = httpx.HTTPStatusError(
+                        "not found",
+                        request=response.request,
+                        response=response,
+                    )
+                    continue
+                response.raise_for_status()
+                payload = response.json()
+                if not isinstance(payload, dict):
+                    raise KalshiError("candlestick response must be an object")
+                return payload
+            except httpx.HTTPStatusError as exc:
+                last_error = exc
+                if exc.response is not None and exc.response.status_code == 404:
+                    continue
+                raise
+            except KalshiError as exc:
+                # Authenticated client wraps 404 as KalshiError — try next path.
+                if "status=404" in str(exc):
+                    last_error = exc
+                    continue
+                raise
+        if last_error is not None:
+            raise last_error
+        raise KalshiError("candlestick fetch failed with no response")
 
 
 def normalize_live_snapshot(

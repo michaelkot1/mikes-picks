@@ -23,7 +23,7 @@ from signals.edge import (
 from signals.entry import EntryPolicy
 from signals.models import Prediction
 from signals.paper import PaperConfig, PaperSimulator
-from signals.predict import fit_and_score
+from signals.predict import fit_and_score, fit_and_score_walk_forward
 from signals.report import (
     BoardRow,
     build_paper_report,
@@ -72,6 +72,23 @@ def build_parser() -> argparse.ArgumentParser:
         "--persist",
         action="store_true",
         help="upsert scored predictions into Supabase",
+    )
+    predict.add_argument(
+        "--targets",
+        choices=("upcoming", "archive"),
+        default="upcoming",
+        help=(
+            "upcoming unfinished fixtures (default), or walk-forward "
+            "finished matches for settlement-aware paper (archive)"
+        ),
+    )
+    predict.add_argument(
+        "--mapped-only",
+        action="store_true",
+        help=(
+            "with --targets archive, export only match_ids that have mapped "
+            "KXMLSGAME 1X2 markets (default for archive when mappings exist)"
+        ),
     )
 
     board = sub.add_parser(
@@ -173,30 +190,71 @@ def _run_predict(
     signals: SignalRepository,
 ) -> dict[str, Any]:
     matches = BacktestRepository(client).load_all_matches()
-    result = fit_and_score(
-        matches,
-        model_name=args.model,
-        uncertainty_margin=settings.signal_uncertainty_margin,
-        calibrate=not args.no_calibrate,
-        model_version=args.model_version,
-        source_run_key=f"signals-predict-{args.model}",
-    )
+    targets = getattr(args, "targets", "upcoming")
+    if targets == "archive":
+        target_ids = _archive_target_match_ids(
+            client, mapped_only=bool(getattr(args, "mapped_only", False))
+        )
+        result = fit_and_score_walk_forward(
+            matches,
+            model_name=args.model,
+            target_match_ids=target_ids,
+            uncertainty_margin=settings.signal_uncertainty_margin,
+            calibrate=not args.no_calibrate,
+            model_version=args.model_version,
+            source_run_key=f"signals-archive-{args.model}",
+        )
+    else:
+        result = fit_and_score(
+            matches,
+            model_name=args.model,
+            uncertainty_margin=settings.signal_uncertainty_margin,
+            calibrate=not args.no_calibrate,
+            model_version=args.model_version,
+            source_run_key=f"signals-predict-{args.model}",
+        )
     persisted = 0
     if args.persist and result.predictions:
         persisted = signals.upsert_predictions(result.predictions)
     return {
         "status": "ok",
         "command": "predict",
+        "targets": result.targets,
         "model": result.model_name,
         "model_version": result.model_version,
         "calibrated": result.calibrated,
         "finished_train": result.finished_train,
         "upcoming_scored": result.upcoming_scored,
+        "archive_scored": result.archive_scored,
+        "fold_scheme": result.fold_scheme,
         "skipped_no_prob": result.skipped_no_prob,
         "persisted": persisted if args.persist else 0,
         "persist_requested": bool(args.persist),
         "live_orders": False,
     }
+
+
+def _archive_target_match_ids(
+    client: Any, *, mapped_only: bool
+) -> set[str] | None:
+    """Resolve which finished match ids to export for archive paper.
+
+    Smallest default: when mapped KXMLSGAME 1X2 rows exist, filter to those
+    match ids (paper only needs mapped markets). ``--mapped-only`` forces
+    that filter even if empty (export nothing). Without mappings and without
+    ``--mapped-only``, export all walk-forward eval rows.
+    """
+    markets = MarketRepository(client)
+    mapped_ids = {
+        mapping.match_id
+        for mapping in markets.load_mapped_1x2_mappings()
+        if mapping.match_id and mapping.series_ticker == "KXMLSGAME"
+    }
+    if mapped_only:
+        return mapped_ids
+    if mapped_ids:
+        return mapped_ids
+    return None
 
 
 def _run_board(

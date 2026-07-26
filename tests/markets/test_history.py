@@ -22,6 +22,11 @@ def test_historical_client_normalizes_fixed_point_candlestick() -> None:
     end_ts = int(datetime(2025, 3, 8, 19, tzinfo=UTC).timestamp())
 
     def handler(request: httpx.Request) -> httpx.Response:
+        # Live partition first; fall back to historical when absent.
+        if request.url.path.endswith("/markets/KXMLS-TEST/candlesticks") and (
+            "/historical/" not in request.url.path
+        ):
+            return httpx.Response(404, json={"error": "not_found"})
         assert request.url.path.endswith(
             "/historical/markets/KXMLS-TEST/candlesticks"
         )
@@ -165,7 +170,7 @@ class FakeTable:
 
     def upsert(
         self,
-        payload: dict[str, Any],
+        payload: dict[str, Any] | list[dict[str, Any]],
         *,
         on_conflict: str,
         ignore_duplicates: bool = False,
@@ -176,19 +181,25 @@ class FakeTable:
         return self
 
     def execute(self) -> FakeResult:
-        key = tuple(self.payload.get(column) for column in self.conflicts)
-        existing = next(
-            (
-                row
-                for row in self.rows
-                if tuple(row.get(column) for column in self.conflicts) == key
-            ),
-            None,
+        payloads = (
+            self.payload
+            if isinstance(self.payload, list)
+            else [self.payload]
         )
-        if existing is None:
-            self.rows.append(dict(self.payload))
-        elif not self.ignore_duplicates:
-            existing.update(self.payload)
+        for payload in payloads:
+            key = tuple(payload.get(column) for column in self.conflicts)
+            existing = next(
+                (
+                    row
+                    for row in self.rows
+                    if tuple(row.get(column) for column in self.conflicts) == key
+                ),
+                None,
+            )
+            if existing is None:
+                self.rows.append(dict(payload))
+            elif not self.ignore_duplicates:
+                existing.update(payload)
         return FakeResult()
 
 

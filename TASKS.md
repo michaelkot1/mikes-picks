@@ -240,20 +240,28 @@ focused PR where practical. Reference task IDs in commits/PRs.
 - **M5-4 verify caveat:** “meaningful live window” is **not** yet runnable
   end-to-end — 2026 Kalshi markets vs 2025 Bzzoiro matches remain unmapped
   (see M4 mapping note). Paper simulator + report are covered by tests;
-  production paper report awaits 2026 fixture ingestion (M6-1) or historical
-  snapshot archive.
+  production paper report awaits live mapped KXMLSGAME (M6-1) or settled
+  archive (M6.5).
 - **M5-3 verify caveat:** exit-vs-hold comparison is implemented in the paper
   report (`exit_vs_hold_pnl_delta`); whether exits *improve* P&L is an
-  empirical question for the future paper window — not claimed here.
-- **Owner decisions still open (gate M7, not M6):** meaningful window, trade
-  size/fill assumptions, objective go/no-go thresholds (`SPEC.md`).
-  Conservative defaults documented in `.env.example` and the recommendation
-  doc.
+  empirical question for the archive/live paper window (M6.5-3 / M7-R4) —
+  not claimed here.
+- **Owner decisions still open (gate M7, not M6):** see Open items list
+  below (meaningful window, archive-as-M6-exit, thresholds, bankroll,
+  market families). Conservative defaults documented in `.env.example` and
+  the recommendation doc.
 
 ## M6 — MLS prediction visibility + buy indicator
 
 Goal: runnable MLS decision board — calibrated model 1X2, fee-adjusted Kalshi
 market, clear BUY/PASS. **No live orders.**
+
+**Status:** code-complete for M6-2…M6-5; M6-1 smoke mostly green but
+**mapped 1X2 count still 0** (Kalshi inventory). Do **not** start M7
+execution (M7-2+) until M6 exit via mapped live board **or**
+owner-accepted settled archive (M6.5) plus paper/research gates in M7.
+Betting research phases A–F live under PLAN §M7; archive unblock is **M6.5**
+below (can proceed while waiting for open `KXMLSGAME`).
 
 - [ ] **M6-1** Ingest MLS 2026 (incl. scheduled/upcoming) via existing
   ingestion CLI; rebuild features; rematch `map-active` until mapped 1X2
@@ -261,11 +269,25 @@ market, clear BUY/PASS. **No live orders.**
   *If live API/DB unavailable:* ship code-path + document exact commands;
   do not fake secrets.
   *Partial (2026-07-26, branch `cursor/m6-prediction-board`):*
-  Code path ready — `DEFAULT_BACKFILL_SEASONS = [2025, 2026]`; dry-run
-  fetched **515** MLS 2026 fixtures from Bzzoiro. Live Supabase upsert /
-  `features build` / `map-active` remain **owner/network-gated** (this
-  environment hits DNS `ConnectError` for `*.supabase.co`). Do not fake
-  secrets or upserts; re-run smoke commands §1 below when Supabase resolves.
+  Credentials + pipeline unblocked. Local `.env` has
+  `supabase_url=https://dbbwwdecpqqxuegeovpl.supabase.co` and working
+  `supabase_secret_key` (`sb_secret_…`; REST auth OK). CLI already linked
+  to `dbbwwdecpqqxuegeovpl`; pending migration
+  `20260717214500_create_predictions_edges_and_paper` applied via
+  `supabase db push`. Smoke:
+  - `backfill --seasons 2025-2026` → **pass** (1055 fixtures upserted)
+  - `features build` → **pass** (1000 features / 2000 ratings)
+  - `markets map-active` → **pass command**, **0 mapped** (76 open MLS
+    markets are CUP/EAST/WEST/JOIN only)
+  - `markets snapshot-all` → **pass** (76 snapshots)
+  - `signals predict --model poisson --persist` → **pass**
+    (`poisson-independent-v1-calibrated`, 258 persisted)
+  - `signals board --model-version poisson-independent-v1-calibrated` →
+    **pass** (258 rows, all PASS; no market tickers / break-even)
+  Remaining gate for M6-1 check-off: Kalshi **KXMLSGAME** has **0
+  open/unopened** markets right now (153 settled only; next MLS fixtures
+  on board kick off ~2026-07-31). Re-run `map-active` → `snapshot-all` →
+  `board` when game 1X2 markets list; expect mapped 1X2 > 0.
 - [x] **M6-2** Predict export CLI: fit on finished history only, score
   upcoming/unfinished pre-kickoff matches, upsert into `predictions`.
   Command: `python -m signals predict`.
@@ -296,20 +318,137 @@ uv run python -m markets snapshot-all   # quotes for the board
 # 2) Fit + export predictions, then print the decision board
 #    (human table → stderr by default; JSON summary → stdout)
 uv run python -m signals predict --model poisson --persist
-uv run python -m signals board --model-version poisson-independent-v1
+# use model_version from predict JSON (often …-calibrated when holdout fits)
+uv run python -m signals board --model-version poisson-independent-v1-calibrated
 # optional CSV (gitignored under data/); --no-table keeps JSON-only stdout
-uv run python -m signals board --model-version poisson-independent-v1 \
+uv run python -m signals board --model-version poisson-independent-v1-calibrated \
   --csv data/board.csv
 ```
 
-## Backlog — M7 Execution *(gated on paper evidence + owner sign-off)*
+## M6.5 — Settled Kalshi archive *(unblock paper without open KXMLSGAME)*
 
-- [ ] **M7-1** Bankroll and risk policy — owner product decision, belongs in
-  `SPEC.md` before any implementation.
-- [ ] **M7-2** Order placement through Kalshi with position limits and a kill
-  switch.
-- [ ] **M7-3** Live monitoring: fills vs. expected prices, realized edge vs.
-  modeled edge.
+Goal: build a settlement-aware historical price archive so paper trading and
+entry/exit research can run **before** live `KXMLSGAME` markets reappear.
+Corresponds to PLAN M7 phase **B**. Depends on M4 client/mapping + M5 paper
+machinery; does **not** require open game markets. **No live orders.**
+
+**Owner decision (flag — still open):** whether archive paper alone can
+satisfy M6 exit for M7 gating, or whether a live mapped board is still
+required when KXMLSGAME lists again. Do **not** treat M6.5-3 paper as an
+automatic M6 exit.
+
+- [x] **M6.5-1** Settled MLS discover + map (`KXMLSGAME` focus): enumerate
+  settled (and optionally closed) MLS game markets; map tickers → `matches`
+  with the same ambiguity rules as live `map-active` (no guessed aliases).
+  *Depends:* M4 mapping + M6-1 fixtures in Supabase (2026 ingest already
+  partially done). *Exit:* mapped settled 1X2 count > 0 for a documented
+  window; unmapped settled tickers listed, not silently dropped.
+  **Done (2026-07-26):** `python -m markets map-settled` (default
+  `status=settled` only, `KXMLSGAME` 1X2 filter). Live run:
+  `markets_discovered=153`, `mapped_1x2=129`, `unmapped=24` (listed in
+  `unmapped_tickers`), `ambiguous=0`. Unit:
+  `tests/markets/test_archive_settled.py` (unmapped listed + blocker).
+- [x] **M6.5-2** Bulk candle archive CLI → `market_snapshots`: pull Kalshi
+  archived candlesticks for mapped settled markets into append-only
+  snapshots (respect existing kickoff/leakage guards). Extend or wrap
+  `python -m markets historical` as needed. *Depends:* M6.5-1. *Exit:*
+  reproducible CLI; row counts / interval coverage documented; tests cover
+  reject-after-kickoff and idempotent re-run.
+  **Done (2026-07-26):** `python -m markets archive-settled --interval 60`
+  (default lookback 168h; end clamped strictly before kickoff; live→
+  historical candle routing; batch upsert). Unit tests cover multi-ticker,
+  post-kickoff reject, idempotent re-run. **Live gap:** full backfill of
+  all 129 mapped tickers blocked by Kalshi `ConnectError` / connection
+  reset (2026-07-26 evening); prior partial archive left
+  `interval_minutes=60` coverage on **37 / 129** mapped tickers
+  (~6290 snapshot rows total in DB). Re-run `archive-settled` when API
+  recovers.
+- [x] **M6.5-3** Settlement-aware paper on archive + attach report to M5
+  go/no-go doc: run `python -m signals paper --report` (or equivalent) on
+  the archive with known settlements; attach numbers to
+  `docs/m5_go_no_go_recommendation.md`. *Depends:* M6.5-2 + M5 paper path.
+  *Exit:* report includes fees/fills assumptions, hit rate, calibration of
+  traded edges, and `exit_vs_hold_pnl_delta`; recommendation updated (still
+  provisional until owner thresholds). Note candle vs live-book ceiling.
+  **Done (2026-07-26):** `python -m signals predict --targets archive
+  --model poisson --no-calibrate --persist --model-version
+  poisson-independent-v1-archive` → `archive_scored=42` (mapped
+  KXMLSGAME walk-forward, fold_scheme=`across-seasons`). Then
+  `python -m signals paper --model-version poisson-independent-v1-archive
+  --report` → trades=8, net_pnl=-1.86, hit_rate=0.0,
+  exit_vs_hold_pnl_delta=+0.15, traded_edge_brier≈0.124. Numbers + candle
+  vs live-book ceiling attached to `docs/m5_go_no_go_recommendation.md`.
+  Owner M6-exit-via-archive question remains **open**.
+
+## M7 — Kalshi execution *(gated — research first, orders last)*
+
+Goal: live Kalshi order placement with risk limits and kill switches.
+**Do not start M7-2+ until gates clear.** Research tasks (M7-R*) and archive
+(M6.5) come first; see PLAN §M7 “Betting research & gates” (phases A–F).
+
+**Gates (all required before M7-2+):**
+1. M6 exit via mapped live board **or** owner-accepted settled archive
+   (M6.5-3 paper attached).
+2. Research notes from M7-R1…R4 feeding `SPEC.md` (timing, market families,
+   exit policy) — or explicit owner deferral recorded in SPEC/open items.
+3. `python -m signals paper --report` over the agreed window attached to
+   `docs/m5_go_no_go_recommendation.md`.
+4. Owner thresholds + bankroll/risk in `SPEC.md`; written sign-off on M5
+   artifact (status ≠ provisional no-go).
+
+### M7 research *(phases C–E — before order placement)*
+
+- [ ] **M7-R1** Entry-timing sweep research: compare hours-to-kickoff entry
+  windows vs always-enter-at-T / first-signal-after-threshold on the archive
+  (and live window when available). *Depends:* M6.5-3 (or live mapped
+  paper). *Exit:* short written note with recommended default window(s) and
+  sensitivity; feeds `SPEC.md` entry policy. **No live orders.**
+- [ ] **M7-R2** Prop scoring (BTTS + main totals) + map/edge: derive BTTS and
+  main over/under probabilities from the same Poisson (or DC) goal matrix
+  used for 1X2; map `KXMLSBTTS` / main `KXMLSTOTAL` contracts; compute
+  fee-adjusted edge with the same calibration discipline. *Depends:* M3
+  Poisson path + M4 series discovery; archive map for those series when
+  testing historically. *Exit:* unit-tested probability → contract mapping;
+  board/paper can show edge for at least one BTTS and one main total per
+  mapped event (or explicit “unmapped/unavailable”). Spreads out of scope
+  for this task. **No live orders.**
+- [ ] **M7-R3** Market-family prioritization memo / owner pick: written
+  recommendation — **v1** `KXMLSGAME` 1X2 only; **v1.5** BTTS + main totals;
+  spreads later; skip season-long CUP/EAST/WEST/JOIN for match betting.
+  *Depends:* M4 discovery + M7-R2 evidence (or “insufficient data” call).
+  *Exit:* owner checkmark on v1 / v1.5 scope in `SPEC.md` or TASKS open
+  items. **No code required beyond the memo unless owner asks.**
+- [ ] **M7-R4** Exit policy evaluation on archive: run protect-profit /
+  edge-evaporated policies vs hold-to-settlement on archived candles;
+  document whether exits improve realized paper P&L (extends M5-3 verify).
+  *Depends:* M6.5-3. *Exit:* numbers + recommendation for SPEC exit
+  floors / profit-lock; honesty about candle proxy limits. **No live orders.**
+
+### M7 execution *(phase F — last)*
+
+- [ ] **M7-0** Gate checklist: confirm M6 exit (mapped board **or**
+  owner-accepted archive), attach paper report numbers to M5
+  recommendation, confirm M7-R* notes (or recorded deferrals), obtain
+  written owner go for live execution. *Verify:* recommendation status ≠
+  provisional no-go; SPEC sections for thresholds + risk + market families
+  exist.
+- [ ] **M7-1** Bankroll and risk policy in `SPEC.md` (max contracts, max
+  notional, max concurrent positions, daily loss limit, kill-switch
+  triggers). *Verify:* SPEC reviewed by owner; settings keys named in
+  `.env.example` as non-secret defaults only where safe.
+- [ ] **M7-2** Execution module + CLI (e.g. `python -m signals execute` or
+  `markets.execute`): map BUY signals → Kalshi order requests; hard
+  `live_orders` enable; dry-run mode. *Verify:* unit tests with fake Kalshi
+  client; default path never places orders.
+- [ ] **M7-3** Position limits and kill switch enforced before every order
+  (and on poll): cancel/flatten on breach. *Verify:* tests for limit breach
+  and kill-switch halt.
+- [ ] **M7-4** Live monitoring: fills vs expected price, realized edge vs
+  modeled edge; append-only live ledger distinct from `paper_*`.
+  *Verify:* report CLI over a short live window (or recorded fixture).
+- [ ] **M7-5** Ops runbook: enable/disable live trading, rotate keys, kill
+  procedure; update PLAN M7 exit criteria as complete only after first
+  supervised live session. *Verify:* doc links from TASKS / AGENTS as needed.
 
 ## Open items / notes
 
@@ -353,10 +492,19 @@ uv run python -m signals board --model-version poisson-independent-v1 \
   is M5. The `backtest_runs` migration and the live-snapshot extension were
   applied to the remote project with M4 (`supabase db push`, 2026-07-17).
 - `SPEC.md` does not exist yet (owner-owned). Tasks that need product
-  decisions (M5-5 thresholds for **M7**, M7-1 bankroll) are blocked on it.
-  M5-5 recommendation artifact exists as provisional no-go for live
-  execution: `docs/m5_go_no_go_recommendation.md`. **M6 visibility is not
-  gated on SPEC.**
+  decisions (M5-5 thresholds for **M7**, M7-1 bankroll, M7-R1 timing,
+  M7-R3 market families, M7-R4 exit policy) are blocked on it. M5-5
+  recommendation artifact exists as provisional no-go for live execution:
+  `docs/m5_go_no_go_recommendation.md`. **M6 visibility is not gated on
+  SPEC.** M6.5 archive + M7-R* research can proceed with documented
+  defaults; live execution cannot.
+- **Owner decisions still open (betting / M7 gates):**
+  1. Does settled candle archive alone satisfy M6 exit for M7 gating?
+  2. Entry edge / uncertainty / timing windows (`SPEC.md` after M7-R1).
+  3. Exit floors / profit-lock (`SPEC.md` after M7-R4).
+  4. v1 vs v1.5 market families (1X2 only vs + BTTS/main totals) — M7-R3.
+  5. Bankroll / risk limits / kill triggers — M7-1.
+  6. Meaningful paper window definition + go/no-go numeric thresholds.
 - **M5 defaults (2026-07-17):** until SPEC defines policy —
   `signal_min_entry_edge=0.03`, `signal_uncertainty_margin=0.02`,
   `signal_exit_edge_floor=0.0`, `signal_profit_lock_dollars=0.05`,

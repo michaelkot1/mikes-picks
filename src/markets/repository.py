@@ -49,12 +49,19 @@ class MarketRepository:
     ) -> int:
         """Insert unseen periods without overwriting prior market observations."""
         self.upsert_mapping(mapping)
+        if not snapshots:
+            return 0
         for snapshot in snapshots:
             if snapshot.market_ticker != mapping.market_ticker:
                 raise ValueError("snapshot ticker does not match explicit mapping")
             if snapshot.match_id != mapping.match_id:
                 raise ValueError("snapshot match_id does not match explicit mapping")
-            self._append_one(snapshot)
+        # Batch upsert keeps bulk archive CLI viable; conflict key stays append-only.
+        self._client.table("market_snapshots").upsert(
+            [snapshot.to_record() for snapshot in snapshots],
+            on_conflict=_SNAPSHOT_CONFLICT,
+            ignore_duplicates=True,
+        ).execute()
         return len(snapshots)
 
     def append_live_snapshots(self, snapshots: list[MarketSnapshot]) -> int:

@@ -15,7 +15,11 @@ from signals.cli import build_parser, main
 from signals.edge import compute_board_edge, latest_prekickoff_snapshot
 from signals.entry import EntryPolicy
 from signals.models import Prediction
-from signals.predict import fit_and_score, select_upcoming
+from signals.predict import (
+    fit_and_score,
+    fit_and_score_walk_forward,
+    select_upcoming,
+)
 from signals.report import BoardRow, format_board_table, write_board_csv
 from signals.repository import SignalRepository
 
@@ -108,6 +112,35 @@ def test_fit_and_score_calibrated_label() -> None:
         assert result.model_version.endswith("-calibrated")
     else:
         assert result.model_version == "elo-1x2-v1"
+
+
+def test_fit_and_score_walk_forward_no_leakage_and_target_filter() -> None:
+    finished = [
+        _finished(i, home=1 if i % 3 else 0, away=0 if i % 3 else 1)
+        for i in range(80)
+    ]
+    target_ids = {finished[-5].id, finished[-3].id}
+    result = fit_and_score_walk_forward(
+        finished,
+        model_name="poisson",
+        target_match_ids=target_ids,
+        calibrate=False,
+        uncertainty_margin=0.02,
+    )
+    assert result.targets == "archive"
+    assert result.upcoming_scored == 0
+    assert result.archive_scored == len(result.predictions)
+    assert result.fold_scheme is not None
+    assert {p.match_id for p in result.predictions} <= target_ids
+    assert all(p.predicted_at < p.kickoff_at for p in result.predictions)
+    assert all(p.fold_key is not None for p in result.predictions)
+    # Lead time must leave room for archived pre-kickoff quotes (not kickoff-ε).
+    assert all(
+        (p.kickoff_at - p.predicted_at) > timedelta(hours=1)
+        for p in result.predictions
+    )
+    # Predictions only for later folds that include the target ids.
+    assert result.archive_scored >= 1
 
 
 def test_compute_board_edge_ignores_predicted_at_ordering() -> None:
@@ -252,6 +285,12 @@ def test_cli_predict_and_board_help() -> None:
     predict = parser.parse_args(["predict", "--model", "poisson", "--no-calibrate"])
     assert predict.command == "predict"
     assert predict.no_calibrate is True
+    assert predict.targets == "upcoming"
+    archive = parser.parse_args(
+        ["predict", "--targets", "archive", "--mapped-only", "--no-calibrate"]
+    )
+    assert archive.targets == "archive"
+    assert archive.mapped_only is True
     board = parser.parse_args(
         ["board", "--model-version", "poisson-independent-v1"]
     )
