@@ -135,3 +135,45 @@ def test_settings_not_instantiated_at_import() -> None:
     assert not hasattr(settings_module, "settings")
     assert callable(settings_module.load_settings)
     assert settings_module.Settings is Settings
+
+
+def test_m7_risk_and_live_orders_defaults(env_file: Path) -> None:
+    settings = load_settings(_env_file=env_file)
+
+    assert settings.live_orders is False
+    assert settings.risk_max_contracts == 1
+    assert settings.risk_max_notional_dollars == 10.0
+    assert settings.risk_max_concurrent_positions == 1
+    assert settings.risk_daily_loss_limit_dollars == 25.0
+    assert settings.risk_kill_switch is False
+
+
+def test_m7_risk_keys_load_from_env(tmp_path: Path) -> None:
+    env_file = tmp_path / "m7.env"
+    _write_env_file(env_file)
+    with env_file.open("a", encoding="utf-8") as handle:
+        handle.write(
+            "\n".join(
+                [
+                    "live_orders=true",
+                    "risk_max_contracts=3",
+                    "risk_max_notional_dollars=50.5",
+                    "risk_max_concurrent_positions=2",
+                    "risk_daily_loss_limit_dollars=100.0",
+                    "risk_kill_switch=true",
+                    "",
+                ]
+            )
+        )
+
+    settings = load_settings(_env_file=env_file)
+
+    assert settings.live_orders is True
+    assert settings.risk_max_contracts == 3
+    assert settings.risk_max_notional_dollars == 50.5
+    assert settings.risk_max_concurrent_positions == 2
+    assert settings.risk_daily_loss_limit_dollars == 100.0
+    assert settings.risk_kill_switch is True
+    rendered = repr(settings)
+    assert FAKE_KALSHI_API_KEY not in rendered
+    assert "live_orders=True" in rendered

@@ -432,14 +432,22 @@ Goal: live Kalshi order placement with risk limits and kill switches.
   written owner go for live execution. *Verify:* recommendation status ≠
   provisional no-go; SPEC sections for thresholds + risk + market families
   exist.
-- [ ] **M7-1** Bankroll and risk policy in `SPEC.md` (max contracts, max
+- [x] **M7-1** Bankroll and risk policy in `SPEC.md` (max contracts, max
   notional, max concurrent positions, daily loss limit, kill-switch
-  triggers). *Verify:* SPEC reviewed by owner; settings keys named in
-  `.env.example` as non-secret defaults only where safe.
-- [ ] **M7-2** Execution module + CLI (e.g. `python -m signals execute` or
+  triggers). *Done:* `SPEC.md` §2 with provisional/TODO-owner values;
+  named keys in `.env.example` + `src/settings.py` (`live_orders`,
+  `risk_max_contracts`, `risk_max_notional_dollars`,
+  `risk_max_concurrent_positions`, `risk_daily_loss_limit_dollars`,
+  `risk_kill_switch`). *Note:* owner review / signed numbers still
+  outstanding — defaults are not final trading policy.
+- [x] **M7-2** Execution module + CLI (e.g. `python -m signals execute` or
   `markets.execute`): map BUY signals → Kalshi order requests; hard
-  `live_orders` enable; dry-run mode. *Verify:* unit tests with fake Kalshi
-  client; default path never places orders.
+  `live_orders` enable; dry-run mode. *Done:* `src/signals/execute.py` +
+  `python -m signals execute`; `KalshiClient.create_order` (signed POST
+  `/portfolio/events/orders`) only when `live_orders=true`; dry-run
+  default never POSTs; unit tests with MockTransport. *Note:* M7-0 gates
+  not cleared — do not enable live in prod; full limit enforcement is
+  M7-3.
 - [ ] **M7-3** Position limits and kill switch enforced before every order
   (and on poll): cancel/flatten on breach. *Verify:* tests for limit breach
   and kill-switch halt.
@@ -491,13 +499,15 @@ Goal: live Kalshi order placement with risk limits and kill switches.
   wiring them into the market-implied baseline and gap-to-market assessment
   is M5. The `backtest_runs` migration and the live-snapshot extension were
   applied to the remote project with M4 (`supabase db push`, 2026-07-17).
-- `SPEC.md` does not exist yet (owner-owned). Tasks that need product
-  decisions (M5-5 thresholds for **M7**, M7-1 bankroll, M7-R1 timing,
-  M7-R3 market families, M7-R4 exit policy) are blocked on it. M5-5
-  recommendation artifact exists as provisional no-go for live execution:
+- `SPEC.md` now exists with **provisional / TODO (owner)** bankroll + risk
+  keys (M7-1) and cross-links to M5 defaults. Numeric policy is **not**
+  owner-signed. Tasks that need product decisions (M5-5 thresholds for
+  **M7**, signed bankroll, M7-R1 timing, M7-R3 market families, M7-R4 exit
+  policy) remain blocked on owner review. M5-5 recommendation artifact
+  remains provisional no-go for live execution:
   `docs/m5_go_no_go_recommendation.md`. **M6 visibility is not gated on
   SPEC.** M6.5 archive + M7-R* research can proceed with documented
-  defaults; live execution cannot.
+  defaults; live execution cannot until M7-0.
 - **Owner decisions still open (betting / M7 gates):**
   1. Does settled candle archive alone satisfy M6 exit for M7 gating?
   2. Entry edge / uncertainty / timing windows (`SPEC.md` after M7-R1).

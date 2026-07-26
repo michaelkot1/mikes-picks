@@ -1,4 +1,4 @@
-"""Signals CLI: predict export, decision board, edges, paper. No live orders."""
+"""Signals CLI: predict, board, edges, paper, execute (dry-run by default)."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from signals.edge import (
     model_vs_market_metrics,
 )
 from signals.entry import EntryPolicy
+from signals.execute import OrderRequest, order_request_from_entry_signal, submit_orders
 from signals.models import Prediction
 from signals.paper import PaperConfig, PaperSimulator
 from signals.predict import fit_and_score, fit_and_score_walk_forward
@@ -34,16 +35,23 @@ from signals.repository import SignalRepository
 from signals.uncertainty import UncertaintyPolicy, attach_prediction_uncertainty
 from settings import Settings, load_settings
 
-# Explicitly absent: any Kalshi order / portfolio mutation endpoints.
-_FORBIDDEN_ORDER_HINTS = ("create_order", "place_order", "cancel_order", "/portfolio/orders")
+# Declared absent on board/paper/predict default paths (execute may POST only
+# when Settings.live_orders is explicitly true).
+_FORBIDDEN_ORDER_HINTS = (
+    "create_order",
+    "place_order",
+    "cancel_order",
+    "/portfolio/orders",
+    "/portfolio/events/orders",
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m signals",
         description=(
-            "Predict export, MLS decision board, edge computation, and paper "
-            "trading. Does not place live Kalshi orders."
+            "Predict export, MLS decision board, edge computation, paper "
+            "trading, and gated execute (dry-run unless live_orders=true)."
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -125,23 +133,38 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="include full paper report payload",
     )
+
+    execute = sub.add_parser(
+        "execute",
+        help=(
+            "map BUY EntryPolicy signals → Kalshi order requests "
+            "(dry-run unless live_orders=true)"
+        ),
+    )
+    execute.add_argument("--model-version", required=True)
     return parser
 
 
-def main(argv: list[str] | None = None, *, client: Any = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    client: Any = None,
+    settings: Settings | None = None,
+    kalshi_client: Any = None,
+) -> int:
     args = build_parser().parse_args(argv)
     try:
         if client is None:
             from supabase import create_client
 
-            settings = load_settings()
+            settings = settings or load_settings()
             client = create_client(
                 settings.supabase_url,
                 settings.supabase_secret_key.get_secret_value(),
             )
         else:
-            settings = _settings_or_defaults()
-        result = _dispatch(args, settings, client)
+            settings = settings or _settings_or_defaults()
+        result = _dispatch(args, settings, client, kalshi_client=kalshi_client)
     except Exception as exc:  # noqa: BLE001 - CLI boundary; never echo secrets
         print(f"signals {args.command} failed ({type(exc).__name__})", file=sys.stderr)
         return 1
@@ -169,7 +192,13 @@ def _settings_or_defaults() -> Settings:
         )
 
 
-def _dispatch(args: argparse.Namespace, settings: Settings, client: Any) -> dict[str, Any]:
+def _dispatch(
+    args: argparse.Namespace,
+    settings: Settings,
+    client: Any,
+    *,
+    kalshi_client: Any = None,
+) -> dict[str, Any]:
     markets = MarketRepository(client)
     signals = SignalRepository(client)
     if args.command == "predict":
@@ -180,6 +209,10 @@ def _dispatch(args: argparse.Namespace, settings: Settings, client: Any) -> dict
         return _run_edges(args, settings, markets, signals)
     if args.command == "paper":
         return _run_paper(args, settings, markets, signals)
+    if args.command == "execute":
+        return _run_execute(
+            args, settings, markets, signals, kalshi_client=kalshi_client
+        )
     raise ValueError(f"unknown command {args.command}")
 
 
@@ -587,6 +620,92 @@ def _run_paper(
     if args.report:
         payload["report"] = report.to_payload()
     return payload
+
+
+def _run_execute(
+    args: argparse.Namespace,
+    settings: Settings,
+    markets: MarketRepository,
+    signals: SignalRepository,
+    *,
+    kalshi_client: Any = None,
+) -> dict[str, Any]:
+    """BUY signals → order requests; POST only when live_orders=true."""
+    prediction_rows = signals.load_predictions(model_version=args.model_version)
+    predictions = [_prediction_from_row(row) for row in prediction_rows]
+    if not predictions:
+        return {
+            "status": "empty",
+            "command": "execute",
+            "reason": "no predictions for model_version",
+            "model_version": args.model_version,
+            "live_orders": bool(settings.live_orders),
+            "mode": "dry_run" if not settings.live_orders else "live",
+            "orders": [],
+            "submitted": 0,
+        }
+
+    mappings = markets.load_mapped_1x2_mappings()
+    mappings_by_match: dict[str, list[MarketMatchMapping]] = defaultdict(list)
+    for mapping in mappings:
+        if mapping.match_id:
+            mappings_by_match[mapping.match_id].append(mapping)
+
+    policy = EntryPolicy.from_settings(settings)
+    count = int(settings.risk_max_contracts)
+    order_requests: list[OrderRequest] = []
+    for prediction in sorted(predictions, key=lambda p: (p.kickoff_at, p.match_id)):
+        for mapping in sorted(
+            mappings_by_match.get(prediction.match_id, []),
+            key=lambda m: m.contract_outcome or "",
+        ):
+            snaps = markets.load_snapshots_for_ticker(mapping.market_ticker)
+            snapshot = latest_prekickoff_snapshot(
+                snaps, kickoff_at=prediction.kickoff_at
+            )
+            if snapshot is None:
+                continue
+            uncertainty = (
+                prediction.uncertainty_for(mapping.contract_outcome)  # type: ignore[arg-type]
+                if mapping.contract_outcome
+                else None
+            ) or settings.signal_uncertainty_margin
+            try:
+                edge = compute_board_edge(
+                    prediction=prediction,
+                    mapping=mapping,
+                    snapshot=snapshot,
+                    uncertainty=float(uncertainty),
+                )
+            except EdgeComputationError:
+                continue
+            signal = policy.evaluate(edge)
+            request = order_request_from_entry_signal(signal, count=count)
+            if request is not None:
+                order_requests.append(request)
+
+    if settings.live_orders and kalshi_client is None:
+        from markets.kalshi import KalshiClient
+
+        kalshi_client = KalshiClient(
+            api_key_id=settings.kalshi_api_key.get_secret_value(),
+            private_key_pem=settings.kalshi_private_key.get_secret_value(),
+            base_url=settings.kalshi_api_base_url,
+        )
+
+    result = submit_orders(
+        order_requests,
+        settings=settings,
+        kalshi_client=kalshi_client,
+    )
+    return {
+        "command": "execute",
+        "model_version": args.model_version,
+        "buy_signals": len(order_requests),
+        "entry_policy": policy.to_payload(),
+        "risk_max_contracts": count,
+        **result,
+    }
 
 
 def _prediction_from_row(row: dict[str, Any]) -> Prediction:

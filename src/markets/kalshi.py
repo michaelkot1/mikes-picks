@@ -127,17 +127,37 @@ class KalshiClient:
 
     def get_json(self, path: str, *, params: dict[str, Any] | None = None) -> Any:
         """GET with signing and bounded retries (429/timeouts/5xx)."""
+        return self._request_json("GET", path, params=params)
+
+    def post_json(self, path: str, *, json: dict[str, Any] | None = None) -> Any:
+        """POST with signing and bounded retries (429/timeouts/5xx)."""
+        return self._request_json("POST", path, json_body=json)
+
+    def _request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json_body: dict[str, Any] | None = None,
+    ) -> Any:
         last_error: Exception | None = None
+        verb = method.upper()
         for attempt in range(1, self._max_retries + 1):
             headers = sign_request(
                 self._api_key_id,
                 self._private_key_pem,
                 self._now_ms(),
-                "GET",
+                verb,
                 f"{self._sign_path_prefix}{path}",
             )
             try:
-                response = self._client.get(path, params=params, headers=headers)
+                if verb == "GET":
+                    response = self._client.get(path, params=params, headers=headers)
+                elif verb == "POST":
+                    response = self._client.post(path, json=json_body, headers=headers)
+                else:
+                    raise ValueError(f"unsupported HTTP method {verb}")
             except httpx.TimeoutException as exc:
                 last_error = exc
                 self._backoff(attempt, retry_after=None)
@@ -162,6 +182,8 @@ class KalshiClient:
                     f"Kalshi API client error status={response.status_code} "
                     f"path={path}"
                 )
+            if response.status_code == 204 or not response.content:
+                return {}
             return response.json()
 
         raise KalshiError(
@@ -270,6 +292,17 @@ class KalshiClient:
             observed_at=now,
             match_id=match_id,
         )
+
+    def create_order(self, body: dict[str, Any]) -> dict[str, Any]:
+        """POST a live order (Kalshi V2 event-market create-order path).
+
+        Callers must gate this behind ``Settings.live_orders`` — the signals
+        execute CLI never invokes this when live trading is disabled.
+        """
+        payload = self.post_json("/portfolio/events/orders", json=body)
+        if not isinstance(payload, dict):
+            raise KalshiError("unexpected create_order payload shape")
+        return payload
 
 
 class KalshiHistoricalClient:

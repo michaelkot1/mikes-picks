@@ -125,6 +125,24 @@ def test_client_signs_every_request_with_full_prefix(
     )
 
 
+def test_get_exchange_status_returns_payload(private_pem: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/exchange/status")
+        return httpx.Response(
+            200,
+            json={
+                "exchange_active": True,
+                "trading_active": False,
+                "intra_exchange_transfers_active": True,
+            },
+        )
+
+    client = _client(handler, private_pem)
+    payload = client.get_exchange_status()
+    assert payload["exchange_active"] is True
+    assert payload["trading_active"] is False
+
+
 def test_retries_429_with_retry_after_then_succeeds(private_pem: str) -> None:
     calls = {"n": 0}
     delays: list[float] = []
@@ -319,3 +337,40 @@ def test_fetch_live_snapshot_prefers_fixed_point_dollars(
     assert snapshot.volume == Decimal("179.48")
     assert snapshot.order_book_summary["yes_best_bid"] == "0.6500"
     assert snapshot.order_book_summary["yes_depth_contracts"] == "140.00"
+
+
+def test_create_order_posts_signed_v2_body(
+    rsa_key: rsa.RSAPrivateKey, private_pem: str
+) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(201, json={"order_id": "ord-xyz", "remaining_count": "1"})
+
+    client = _client(handler, private_pem)
+    body = {
+        "ticker": "KXMLSGAME-TEST-HOME",
+        "side": "bid",
+        "count": "1",
+        "price": "0.4000",
+        "time_in_force": "good_till_canceled",
+        "self_trade_prevention_type": "taker_at_cross",
+        "client_order_id": "cid-1",
+    }
+    payload = client.create_order(body)
+
+    assert payload["order_id"] == "ord-xyz"
+    assert len(seen) == 1
+    request = seen[0]
+    assert request.method == "POST"
+    assert request.url.path.endswith("/portfolio/events/orders")
+    assert request.headers["KALSHI-ACCESS-KEY"] == FAKE_KEY_ID
+    _verify(
+        rsa_key,
+        request.headers["KALSHI-ACCESS-SIGNATURE"],
+        "1752780000000POST/trade-api/v2/portfolio/events/orders",
+    )
+    import json
+
+    assert json.loads(request.content) == body

@@ -52,6 +52,33 @@ class Settings(BaseSettings):
         description="Reject entry fills when order_book_summary ask depth is below this",
     )
 
+    # M7 bankroll / risk / execution — provisional safe defaults (SPEC.md §2).
+    # Not owner-signed policy; full limit enforcement is M7-3.
+    live_orders: bool = Field(
+        default=False,
+        description="When false (default), execute CLI dry-runs only — never POST orders",
+    )
+    risk_max_contracts: int = Field(
+        default=1,
+        description="PROVISIONAL max contracts per order (SPEC.md; owner TODO)",
+    )
+    risk_max_notional_dollars: float = Field(
+        default=10.0,
+        description="PROVISIONAL max notional dollars per order (SPEC.md; owner TODO)",
+    )
+    risk_max_concurrent_positions: int = Field(
+        default=1,
+        description="PROVISIONAL max concurrent open positions (SPEC.md; enforce in M7-3)",
+    )
+    risk_daily_loss_limit_dollars: float = Field(
+        default=25.0,
+        description="PROVISIONAL daily loss halt threshold (SPEC.md; enforce in M7-3)",
+    )
+    risk_kill_switch: bool = Field(
+        default=False,
+        description="When true, refuse live order path even if live_orders=true",
+    )
+
     @model_validator(mode="before")
     @classmethod
     def _derive_supabase_url(cls, data: object) -> object:
@@ -74,7 +101,13 @@ class Settings(BaseSettings):
             f"signal_exit_edge_floor={self.signal_exit_edge_floor!r}, "
             f"signal_profit_lock_dollars={self.signal_profit_lock_dollars!r}, "
             f"paper_contracts_per_trade={self.paper_contracts_per_trade!r}, "
-            f"paper_min_ask_depth={self.paper_min_ask_depth!r})"
+            f"paper_min_ask_depth={self.paper_min_ask_depth!r}, "
+            f"live_orders={self.live_orders!r}, "
+            f"risk_max_contracts={self.risk_max_contracts!r}, "
+            f"risk_max_notional_dollars={self.risk_max_notional_dollars!r}, "
+            f"risk_max_concurrent_positions={self.risk_max_concurrent_positions!r}, "
+            f"risk_daily_loss_limit_dollars={self.risk_daily_loss_limit_dollars!r}, "
+            f"risk_kill_switch={self.risk_kill_switch!r})"
         )
 
     def __str__(self) -> str:
