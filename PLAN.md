@@ -133,7 +133,7 @@ Kalshi API ──▶ src/markets/ (prices, ──────▶  ▼
 
 **Why Bzzoiro wins (owner decision):** chosen as the system’s soccer history source; free football access, Token auth, offset/limit pagination, and stable external IDs for idempotent upserts. API-Football remains the documented previous candidate (deeper historical MLS fixtures on paper, but free-tier rate limits and the owner elected to switch).
 
-**Season range (revised): currently N=1, season 2025 only.** The original M1-1 target was N=7 (2019–2025) for walk-forward depth. Against live Bzzoiro data, `/api/v2/events/?league_id=18&season_id=…` returns **0 events for 2019–2024** and ~540 finished events for 2025 (plus 2026 upcoming). Encoded as `DEFAULT_BACKFILL_SEASONS = [2025]` in `src/ingestion/pipeline.py`. Expand the default when older seasons gain event rows.
+**Season range (revised for M6): default backfill is 2025–2026.** The original M1-1 target was N=7 (2019–2025) for walk-forward depth. Against live Bzzoiro data, `/api/v2/events/?league_id=18&season_id=…` returns **0 events for 2019–2024**, ~540 finished events for 2025, and 2026 fixtures (including scheduled/upcoming). Encoded as `DEFAULT_BACKFILL_SEASONS = [2025, 2026]` in `src/ingestion/pipeline.py`. Expand further when older seasons gain event rows.
 
 ### 3b. Freshness job design (M1-5 — design settled, implementation may defer to M2)
 
@@ -287,7 +287,7 @@ Live snapshots store point-in-time quotes as `interval_minutes = 0` rows in
 fixed-point dollar fields (`yes_bid_dollars`, `orderbook_fp`, …); the client
 prefers those and still accepts legacy integer-cent shapes.
 
-### M5 — Edge & signals
+### M5 — Edge & signals *(complete — machinery)*
 
 - Compare model probabilities vs. market-implied probabilities on the
   backtest and on live snapshots; quantify edge after fees.
@@ -297,19 +297,43 @@ prefers those and still accepts legacy integer-cent shapes.
   execution.**
 - **Exit criteria:** a paper-trade report over a meaningful window showing
   whether positive expected edge survives fees and realistic fills; a written
-  go/no-go recommendation for M6.
+  recommendation artifact for later live-execution gating.
 - **Status (2026-07-17):** code path landed (`src/signals/`, predictions /
   edge_observations / paper ledger migration, settings-driven policies).
-  Written recommendation is provisional **no-go for M6** until owner
-  thresholds + meaningful mapped paper window exist — see
+  Written recommendation is provisional **no-go for live execution** until
+  owner thresholds + meaningful mapped paper window exist — see
   `docs/m5_go_no_go_recommendation.md`. Conservative signal/paper defaults
-  live in settings / `.env.example` (not product policy).
+  live in settings / `.env.example` (not product policy). Live execution is
+  deferred to **M7** (not M6).
 
-### M6 — Execution *(later/optional — gated on M5)*
+### M6 — MLS prediction visibility + buy indicator *(current)*
+
+Runnable MLS **decision board** — not live trading. Closes the gap between
+fitted models / paper machinery and a human-readable per-match view.
+
+- Ingest MLS **2026** (including scheduled/upcoming) alongside finished 2025
+  history; rebuild features; rematch `map-active` so live Kalshi 1X2 markets
+  can map to `matches` rows.
+- Fit calibrated 1X2 models on finished history only; score unfinished
+  pre-kickoff matches; upsert into `predictions`.
+- Human-readable board (`python -m signals board`): teams, kickoff, model
+  probs, fee-adjusted market break-even, edge, **BUY/PASS** via existing
+  `EntryPolicy` / `compute_board_edge` (indicator only — not an order
+  command). Table prints to stderr by default; JSON summary on stdout
+  (`--no-table` to suppress the table).
+- Optional CSV under gitignored `data/`; smoke commands documented in
+  `TASKS.md`.
+- **Exit criteria:** owner can run documented commands and see a per-match
+  board with calibrated model 1X2, market break-even, and clear BUY/PASS
+  reasons for mapped upcoming fixtures. **No live Kalshi orders.**
+
+### M7 — Execution *(later/optional — gated on paper evidence + owner sign-off)*
 
 - Order placement through Kalshi, position/risk limits, kill switches.
-- **Explicitly gated on M5 paper-trade results and owner sign-off.** Bankroll
-  and risk policy are product decisions that belong in `SPEC.md` first.
+- **Explicitly gated on** a meaningful mapped paper-trade window, owner
+  thresholds in `SPEC.md`, and sign-off on the M5 recommendation artifact
+  (`docs/m5_go_no_go_recommendation.md`). Bankroll and risk policy are
+  product decisions that belong in `SPEC.md` first.
 
 ## 6. Evaluation standards (non-negotiable)
 
@@ -345,7 +369,7 @@ Mirrors `AGENTS.md` and `agents/sports-ml-specialist.md`:
 **Non-goals (for now)**
 
 - Live in-game prediction, deep learning, other leagues/sports, and any live
-  order execution before M6 is unlocked.
+  order execution before M7 is unlocked.
 
 **Open questions**
 

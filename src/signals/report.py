@@ -1,9 +1,12 @@
-"""Paper-trade report: P&L, ROI, calibration of traded edges, hold benchmark."""
+"""Paper-trade report + human-readable MLS decision board (M6)."""
 
 from __future__ import annotations
 
+import csv
+import io
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 from typing import Sequence
 
 from backtest.metrics import (
@@ -16,6 +19,128 @@ from backtest.metrics import (
 from models.base import Probabilities
 from signals.models import PositionState
 from signals.paper import PaperSimulationResult
+
+
+@dataclass(frozen=True)
+class BoardRow:
+    """One contract line on the MLS decision board."""
+
+    match_id: str
+    home_team: str
+    away_team: str
+    kickoff_at: str
+    contract_outcome: str
+    market_ticker: str
+    p_home: float
+    p_draw: float
+    p_away: float
+    model_probability: float | None
+    break_even: float | None
+    edge: float | None
+    conservative_edge: float | None
+    decision: str  # BUY | PASS
+    reason: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "match_id": self.match_id,
+            "home_team": self.home_team,
+            "away_team": self.away_team,
+            "kickoff_at": self.kickoff_at,
+            "contract_outcome": self.contract_outcome,
+            "market_ticker": self.market_ticker,
+            "p_home": self.p_home,
+            "p_draw": self.p_draw,
+            "p_away": self.p_away,
+            "model_probability": self.model_probability,
+            "break_even": self.break_even,
+            "edge": self.edge,
+            "conservative_edge": self.conservative_edge,
+            "decision": self.decision,
+            "reason": self.reason,
+        }
+
+
+_BOARD_COLUMNS = (
+    "match_id",
+    "home_team",
+    "away_team",
+    "kickoff_at",
+    "contract_outcome",
+    "market_ticker",
+    "p_home",
+    "p_draw",
+    "p_away",
+    "model_probability",
+    "break_even",
+    "edge",
+    "conservative_edge",
+    "decision",
+    "reason",
+)
+
+
+def format_board_table(rows: Sequence[BoardRow]) -> str:
+    """Compact fixed-width table for stderr / terminal viewing."""
+    if not rows:
+        return "(no board rows)"
+    headers = (
+        "kickoff",
+        "match",
+        "side",
+        "model",
+        "b/e",
+        "edge",
+        "c_edge",
+        "dec",
+        "reason",
+    )
+    lines = [
+        f"{headers[0]:<20} {headers[1]:<28} {headers[2]:<5} "
+        f"{headers[3]:>6} {headers[4]:>6} {headers[5]:>7} {headers[6]:>7} "
+        f"{headers[7]:<4} {headers[8]}"
+    ]
+    for row in rows:
+        match_label = f"{row.home_team} vs {row.away_team}"
+        if len(match_label) > 28:
+            match_label = match_label[:25] + "..."
+        model_s = (
+            f"{row.model_probability:.3f}" if row.model_probability is not None else "—"
+        )
+        be_s = f"{row.break_even:.3f}" if row.break_even is not None else "—"
+        edge_s = f"{row.edge:+.3f}" if row.edge is not None else "—"
+        cedge_s = (
+            f"{row.conservative_edge:+.3f}"
+            if row.conservative_edge is not None
+            else "—"
+        )
+        lines.append(
+            f"{row.kickoff_at:<20} {match_label:<28} {row.contract_outcome:<5} "
+            f"{model_s:>6} {be_s:>6} {edge_s:>7} {cedge_s:>7} "
+            f"{row.decision:<4} {row.reason}"
+        )
+    return "\n".join(lines)
+
+
+def write_board_csv(rows: Sequence[BoardRow], path: str | Path) -> str:
+    """Write board rows to CSV; returns the resolved path string."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=_BOARD_COLUMNS)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row.to_dict())
+    return str(target)
+
+
+def board_csv_string(rows: Sequence[BoardRow]) -> str:
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=_BOARD_COLUMNS)
+    writer.writeheader()
+    for row in rows:
+        writer.writerow(row.to_dict())
+    return buffer.getvalue()
 
 
 @dataclass(frozen=True)

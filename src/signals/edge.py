@@ -178,6 +178,78 @@ def edges_for_snapshots(
     return edges
 
 
+def latest_prekickoff_snapshot(
+    snapshots: Iterable[MarketSnapshot],
+    *,
+    kickoff_at: datetime,
+) -> MarketSnapshot | None:
+    """Most recent snapshot strictly before kickoff (live board quotes)."""
+    eligible = list(snapshots_strictly_before(snapshots, kickoff_at))
+    if not eligible:
+        return None
+    return max(eligible, key=lambda snap: snap.observed_at)
+
+
+def compute_board_edge(
+    *,
+    prediction: Prediction,
+    mapping: MarketMatchMapping,
+    snapshot: MarketSnapshot,
+    uncertainty: float,
+) -> EdgeObservation:
+    """Live decision-board edge: model probs vs current pre-kickoff quote.
+
+    Unlike ``compute_edge``, this does **not** require
+    ``predicted_at <= snapshot.observed_at``. The board compares a freshly
+    fitted model to the latest market quote; historical edge persistence
+    still uses ``compute_edge`` / ``edges_for_snapshots``.
+    """
+    outcome = require_1x2_mapping(mapping)
+    if mapping.match_id != prediction.match_id:
+        raise EdgeComputationError("prediction match_id does not match mapping")
+    if snapshot.market_ticker != mapping.market_ticker:
+        raise EdgeComputationError("snapshot ticker does not match mapping")
+    if snapshot.match_id is not None and snapshot.match_id != mapping.match_id:
+        raise EdgeComputationError("snapshot match_id does not match mapping")
+    if snapshot.observed_at >= prediction.kickoff_at:
+        raise EdgeComputationError("snapshot is not strictly before kickoff")
+
+    quote = select_executable_yes_quote(snapshot)
+    if quote is None:
+        raise EdgeComputationError("snapshot has no usable YES ask / close price")
+
+    model_p = prediction.probability_for(outcome)
+    if not 0.0 <= uncertainty <= 1.0:
+        raise EdgeComputationError("uncertainty must be within [0, 1]")
+    lower = max(0.0, model_p - uncertainty)
+    break_even = float(quote.break_even)
+    edge = model_p - break_even
+    conservative = lower - break_even
+    return EdgeObservation(
+        match_id=prediction.match_id,
+        market_ticker=mapping.market_ticker,
+        contract_outcome=outcome,
+        observed_at=snapshot.observed_at,
+        kickoff_at=prediction.kickoff_at,
+        model_version=prediction.model_version,
+        model_probability=model_p,
+        model_lower_bound=lower,
+        uncertainty=uncertainty,
+        quote_price=quote.price,
+        quote_side=quote.side,
+        taker_fee=quote.fee,
+        break_even_probability=quote.break_even,
+        edge=edge,
+        conservative_edge=conservative,
+        prediction_id=prediction.id,
+        raw_payload={
+            "interval_minutes": snapshot.interval_minutes,
+            "volume": str(snapshot.volume),
+            "board": True,
+        },
+    )
+
+
 def model_vs_market_metrics(
     edges: Iterable[EdgeObservation],
 ) -> dict[str, float | int]:

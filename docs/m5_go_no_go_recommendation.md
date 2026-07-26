@@ -1,7 +1,7 @@
-# M5 go/no-go recommendation for M6 (provisional)
+# M5 go/no-go recommendation for live execution (provisional)
 
 **Status:** PROVISIONAL — blocked on owner decisions and a meaningful paper window.  
-**Date:** 2026-07-17  
+**Date:** 2026-07-17 *(clarified 2026-07-25: next product step is **M6 visibility board**; live Kalshi execution is **M7**)*  
 **Branch context:** `cursor/m5-edge-signals` (builds on M2–M4 foundations)
 
 ## Prediction framing (locked)
@@ -28,23 +28,25 @@
 
 ## Evidence **not** yet available (do not invent)
 
-| Gap | Why it blocks M6 |
+| Gap | Why it blocks **M7** (live execution) |
 | --- | --- |
-| Meaningful live/paper window | Kalshi open markets are 2026; Supabase matches are primarily 2025 → `map-active` yields unmapped until 2026 fixtures are ingested. |
+| Meaningful live/paper window | Kalshi open markets are 2026; Supabase matches were primarily 2025 → `map-active` yields unmapped until 2026 fixtures are ingested (**M6-1**). |
 | Owner go/no-go thresholds | `SPEC.md` does not exist; no agreed min ROI, max drawdown, min trades, or calibration floor. |
 | Trade size / fill assumptions | Defaults are conservative placeholders in settings (`paper_contracts_per_trade=1`, `paper_min_ask_depth=1`, `signal_min_entry_edge=0.03`, …). |
 | Multi-season walk-forward of traded edges | Only within-season 2025 history for model folds; market history sparse. |
 
 ## Provisional recommendation
 
-**Do not proceed to M6 live execution.**
+**Next step: M6 — MLS prediction visibility + buy indicator** (decision board; no live orders).
+
+**Do not proceed to M7 live execution** until the paper window and owner gates below are met.
 
 M5 delivers the *machinery* to measure post-fee edge and paper P&L. It does **not** yet deliver a paper report over a meaningful window that shows positive expected edge surviving fees and realistic fills. Claiming profitability without that window would violate the project's honesty bar.
 
-**Revisit go when all of the following are true:**
+**Revisit M7 go when all of the following are true:**
 
 1. Owner writes go/no-go thresholds into `SPEC.md` (min net edge after fees, max drawdown, min sample size, calibration requirements).
-2. 2026 MLS fixtures are ingested and mapped to live Kalshi markets **or** a sufficient historical snapshot archive exists for 2025 mapped markets.
+2. 2026 MLS fixtures are ingested and mapped to live Kalshi markets (**M6**) **or** a sufficient historical snapshot archive exists for 2025 mapped markets.
 3. `python -m signals paper --model-version <calibrated> --report` is run over that window and the report is attached here with numbers (net P&L, ROI, hit rate, exit-vs-hold delta, traded-edge Brier/log loss).
 4. Owner sign-off on the filled report.
 
@@ -65,5 +67,5 @@ These are **not** product policy — they keep the system runnable for tests and
 
 - [ ] Meaningful evaluation window definition (dates, min mapped markets, min paper trades)
 - [ ] Trade size and fill/depth assumptions
-- [ ] Objective go/no-go thresholds for M6
+- [ ] Objective go/no-go thresholds for M7 (live execution)
 - [ ] Confirm whether provisional defaults above are acceptable until SPEC lands

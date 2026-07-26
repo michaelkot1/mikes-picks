@@ -37,8 +37,8 @@ class BacktestRepository:
         self._client = client
         self._page_size = page_size
 
-    def load_finished_matches(self) -> list[MatchRecord]:
-        """Load every match, paginated, and keep only finished ones."""
+    def load_all_matches(self) -> list[MatchRecord]:
+        """Load every match row, paginated, in kickoff order (finished + upcoming)."""
         rows: list[dict[str, Any]] = []
         offset = 0
         while True:
@@ -58,7 +58,7 @@ class BacktestRepository:
             if len(page) < self._page_size:
                 break
             offset += self._page_size
-        matches = [
+        return [
             MatchRecord(
                 id=str(row["id"]),
                 season=int(row["season"]),
@@ -71,7 +71,10 @@ class BacktestRepository:
             )
             for row in rows
         ]
-        return [match for match in matches if match.is_finished]
+
+    def load_finished_matches(self) -> list[MatchRecord]:
+        """Load every match, paginated, and keep only finished ones."""
+        return [match for match in self.load_all_matches() if match.is_finished]
 
     def insert_run(self, record: dict[str, object]) -> None:
         """Append one backtest_runs row; every reported number lives here."""

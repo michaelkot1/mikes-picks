@@ -54,8 +54,8 @@ def test_parse_season_spec_single_and_range() -> None:
 
 
 def test_default_backfill_seasons_is_provider_available() -> None:
-    assert DEFAULT_BACKFILL_SEASONS == [2025]
-    assert len(DEFAULT_BACKFILL_SEASONS) == 1
+    assert DEFAULT_BACKFILL_SEASONS == [2025, 2026]
+    assert len(DEFAULT_BACKFILL_SEASONS) == 2
 
 
 def test_run_ingest_end_to_end_with_fakes() -> None:
@@ -128,7 +128,7 @@ def test_cli_default_seasons_and_dry_run_flag() -> None:
     parser = build_parser()
     args = parser.parse_args(["backfill", "--dry-run"])
     assert args.command == "backfill"
-    assert args.seasons == "2025-2025"
+    assert args.seasons == "2025-2026"
     assert args.dry_run is True
 
 

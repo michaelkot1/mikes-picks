@@ -22,8 +22,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--seasons",
         default=f"{DEFAULT_BACKFILL_SEASONS[0]}-{DEFAULT_BACKFILL_SEASONS[-1]}",
         help=(
-            "Single season (2025) or inclusive range (2025-2025). "
-            "Default: provider-available MLS seasons (currently 2025)."
+            "Single season (2025) or inclusive range (2025-2026). "
+            "Default: provider-available MLS seasons (currently 2025-2026)."
         ),
     )
     backfill.add_argument(

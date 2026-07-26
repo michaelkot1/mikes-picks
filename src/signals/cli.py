@@ -1,4 +1,4 @@
-"""Signals CLI: edge computation and paper simulation. No live order placement."""
+"""Signals CLI: predict export, decision board, edges, paper. No live orders."""
 
 from __future__ import annotations
 
@@ -9,13 +9,27 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
+from backtest.repository import BacktestRepository
 from features.builder import MatchRecord
+from markets.models import MarketMatchMapping
 from markets.repository import MarketRepository
-from signals.edge import edges_for_snapshots, model_vs_market_metrics
+from signals.edge import (
+    EdgeComputationError,
+    compute_board_edge,
+    edges_for_snapshots,
+    latest_prekickoff_snapshot,
+    model_vs_market_metrics,
+)
 from signals.entry import EntryPolicy
 from signals.models import Prediction
 from signals.paper import PaperConfig, PaperSimulator
-from signals.report import build_paper_report
+from signals.predict import fit_and_score
+from signals.report import (
+    BoardRow,
+    build_paper_report,
+    format_board_table,
+    write_board_csv,
+)
 from signals.repository import SignalRepository
 from signals.uncertainty import UncertaintyPolicy, attach_prediction_uncertainty
 from settings import Settings, load_settings
@@ -28,11 +42,53 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m signals",
         description=(
-            "Edge computation and paper trading. "
-            "Does not place live Kalshi orders."
+            "Predict export, MLS decision board, edge computation, and paper "
+            "trading. Does not place live Kalshi orders."
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    predict = sub.add_parser(
+        "predict",
+        help="fit on finished history; score upcoming; upsert predictions",
+    )
+    predict.add_argument(
+        "--model",
+        choices=("poisson", "elo"),
+        default="poisson",
+        help="base 1X2 model (default: poisson)",
+    )
+    predict.add_argument(
+        "--model-version",
+        default=None,
+        help="override stored model_version label",
+    )
+    predict.add_argument(
+        "--no-calibrate",
+        action="store_true",
+        help="skip chronological holdout isotonic calibration",
+    )
+    predict.add_argument(
+        "--persist",
+        action="store_true",
+        help="upsert scored predictions into Supabase",
+    )
+
+    board = sub.add_parser(
+        "board",
+        help="per-match BUY/PASS decision board (no live orders)",
+    )
+    board.add_argument("--model-version", required=True)
+    board.add_argument(
+        "--csv",
+        default=None,
+        help="optional CSV path under data/ (gitignored)",
+    )
+    board.add_argument(
+        "--no-table",
+        action="store_true",
+        help="suppress human-readable board table on stderr (JSON still on stdout)",
+    )
 
     edges = sub.add_parser(
         "edges",
@@ -72,6 +128,13 @@ def main(argv: list[str] | None = None, *, client: Any = None) -> int:
     except Exception as exc:  # noqa: BLE001 - CLI boundary; never echo secrets
         print(f"signals {args.command} failed ({type(exc).__name__})", file=sys.stderr)
         return 1
+    # Board table (human) defaults to stderr; JSON summary always on stdout.
+    if (
+        args.command == "board"
+        and not getattr(args, "no_table", False)
+        and "table" in result
+    ):
+        print(result.pop("table"), file=sys.stderr)
     print(json.dumps(result, sort_keys=True, default=str))
     return 0
 
@@ -92,11 +155,232 @@ def _settings_or_defaults() -> Settings:
 def _dispatch(args: argparse.Namespace, settings: Settings, client: Any) -> dict[str, Any]:
     markets = MarketRepository(client)
     signals = SignalRepository(client)
+    if args.command == "predict":
+        return _run_predict(args, settings, client, signals)
+    if args.command == "board":
+        return _run_board(args, settings, markets, signals)
     if args.command == "edges":
         return _run_edges(args, settings, markets, signals)
     if args.command == "paper":
         return _run_paper(args, settings, markets, signals)
     raise ValueError(f"unknown command {args.command}")
+
+
+def _run_predict(
+    args: argparse.Namespace,
+    settings: Settings,
+    client: Any,
+    signals: SignalRepository,
+) -> dict[str, Any]:
+    matches = BacktestRepository(client).load_all_matches()
+    result = fit_and_score(
+        matches,
+        model_name=args.model,
+        uncertainty_margin=settings.signal_uncertainty_margin,
+        calibrate=not args.no_calibrate,
+        model_version=args.model_version,
+        source_run_key=f"signals-predict-{args.model}",
+    )
+    persisted = 0
+    if args.persist and result.predictions:
+        persisted = signals.upsert_predictions(result.predictions)
+    return {
+        "status": "ok",
+        "command": "predict",
+        "model": result.model_name,
+        "model_version": result.model_version,
+        "calibrated": result.calibrated,
+        "finished_train": result.finished_train,
+        "upcoming_scored": result.upcoming_scored,
+        "skipped_no_prob": result.skipped_no_prob,
+        "persisted": persisted if args.persist else 0,
+        "persist_requested": bool(args.persist),
+        "live_orders": False,
+    }
+
+
+def _run_board(
+    args: argparse.Namespace,
+    settings: Settings,
+    markets: MarketRepository,
+    signals: SignalRepository,
+) -> dict[str, Any]:
+    prediction_rows = signals.load_predictions(model_version=args.model_version)
+    predictions = [_prediction_from_row(row) for row in prediction_rows]
+    if not predictions:
+        return {
+            "status": "empty",
+            "reason": "no predictions for model_version",
+            "model_version": args.model_version,
+            "rows": 0,
+            "buy_count": 0,
+            "pass_count": 0,
+            "live_orders": False,
+        }
+
+    match_meta = _match_display_meta(markets)
+    mappings = markets.load_mapped_1x2_mappings()
+    mappings_by_match: dict[str, list[MarketMatchMapping]] = defaultdict(list)
+    for mapping in mappings:
+        if mapping.match_id:
+            mappings_by_match[mapping.match_id].append(mapping)
+
+    policy = EntryPolicy.from_settings(settings)
+    board_rows: list[BoardRow] = []
+    for prediction in sorted(predictions, key=lambda p: (p.kickoff_at, p.match_id)):
+        meta = match_meta.get(prediction.match_id, {})
+        home = str(meta.get("home_team") or prediction.match_id[:8])
+        away = str(meta.get("away_team") or "?")
+        kickoff = prediction.kickoff_at.isoformat()
+        match_mappings = mappings_by_match.get(prediction.match_id, [])
+        if not match_mappings:
+            board_rows.append(
+                BoardRow(
+                    match_id=prediction.match_id,
+                    home_team=home,
+                    away_team=away,
+                    kickoff_at=kickoff,
+                    contract_outcome="—",
+                    market_ticker="",
+                    p_home=prediction.p_home,
+                    p_draw=prediction.p_draw,
+                    p_away=prediction.p_away,
+                    model_probability=None,
+                    break_even=None,
+                    edge=None,
+                    conservative_edge=None,
+                    decision="PASS",
+                    reason="no_mapped_1x2_market",
+                )
+            )
+            continue
+
+        for mapping in sorted(match_mappings, key=lambda m: m.contract_outcome or ""):
+            snaps = markets.load_snapshots_for_ticker(mapping.market_ticker)
+            snapshot = latest_prekickoff_snapshot(
+                snaps, kickoff_at=prediction.kickoff_at
+            )
+            uncertainty = (
+                prediction.uncertainty_for(mapping.contract_outcome)  # type: ignore[arg-type]
+                if mapping.contract_outcome
+                else None
+            ) or settings.signal_uncertainty_margin
+            if snapshot is None:
+                board_rows.append(
+                    BoardRow(
+                        match_id=prediction.match_id,
+                        home_team=home,
+                        away_team=away,
+                        kickoff_at=kickoff,
+                        contract_outcome=mapping.contract_outcome or "—",
+                        market_ticker=mapping.market_ticker,
+                        p_home=prediction.p_home,
+                        p_draw=prediction.p_draw,
+                        p_away=prediction.p_away,
+                        model_probability=(
+                            prediction.probability_for(mapping.contract_outcome)
+                            if mapping.contract_outcome
+                            else None
+                        ),
+                        break_even=None,
+                        edge=None,
+                        conservative_edge=None,
+                        decision="PASS",
+                        reason="no_prekickoff_quote",
+                    )
+                )
+                continue
+            try:
+                edge = compute_board_edge(
+                    prediction=prediction,
+                    mapping=mapping,
+                    snapshot=snapshot,
+                    uncertainty=float(uncertainty),
+                )
+            except EdgeComputationError as exc:
+                board_rows.append(
+                    BoardRow(
+                        match_id=prediction.match_id,
+                        home_team=home,
+                        away_team=away,
+                        kickoff_at=kickoff,
+                        contract_outcome=mapping.contract_outcome or "—",
+                        market_ticker=mapping.market_ticker,
+                        p_home=prediction.p_home,
+                        p_draw=prediction.p_draw,
+                        p_away=prediction.p_away,
+                        model_probability=None,
+                        break_even=None,
+                        edge=None,
+                        conservative_edge=None,
+                        decision="PASS",
+                        reason=f"edge_error:{type(exc).__name__}",
+                    )
+                )
+                continue
+            signal = policy.evaluate(edge)
+            board_rows.append(
+                BoardRow(
+                    match_id=prediction.match_id,
+                    home_team=home,
+                    away_team=away,
+                    kickoff_at=kickoff,
+                    contract_outcome=edge.contract_outcome,
+                    market_ticker=edge.market_ticker,
+                    p_home=prediction.p_home,
+                    p_draw=prediction.p_draw,
+                    p_away=prediction.p_away,
+                    model_probability=edge.model_probability,
+                    break_even=float(edge.break_even_probability),
+                    edge=edge.edge,
+                    conservative_edge=edge.conservative_edge,
+                    decision="BUY" if signal.should_enter else "PASS",
+                    reason=signal.reason,
+                )
+            )
+
+    buy_count = sum(1 for row in board_rows if row.decision == "BUY")
+    csv_path = None
+    if args.csv:
+        csv_path = write_board_csv(board_rows, args.csv)
+
+    payload: dict[str, Any] = {
+        "status": "ok",
+        "command": "board",
+        "model_version": args.model_version,
+        "rows": len(board_rows),
+        "buy_count": buy_count,
+        "pass_count": len(board_rows) - buy_count,
+        "entry_policy": policy.to_payload(),
+        "live_orders": False,
+        "note": "BUY is an EntryPolicy indicator only — not a trade command.",
+        "board": [row.to_dict() for row in board_rows],
+    }
+    if csv_path is not None:
+        payload["csv"] = csv_path
+    if not args.no_table:
+        payload["table"] = format_board_table(board_rows)
+    return payload
+
+
+def _match_display_meta(markets: MarketRepository) -> dict[str, dict[str, str]]:
+    """Resolve human team names via aliases for board display."""
+    aliases = markets.load_team_aliases()
+    name_by_team: dict[str, str] = {}
+    for alias in aliases:
+        # Prefer shorter alias names for compact table cells.
+        current = name_by_team.get(alias.team_id)
+        if current is None or len(alias.name) < len(current):
+            name_by_team[alias.team_id] = alias.name
+
+    meta: dict[str, dict[str, str]] = {}
+    for row in markets.load_matches():
+        meta[row.id] = {
+            "home_team": name_by_team.get(row.home_team_id, row.home_team_id[:8]),
+            "away_team": name_by_team.get(row.away_team_id, row.away_team_id[:8]),
+            "status": row.status,
+        }
+    return meta
 
 
 def _run_edges(
@@ -200,8 +484,6 @@ def _run_paper(
     }
     # Prefer finished scores from a fuller match load when available.
     try:
-        from backtest.repository import BacktestRepository
-
         for finished in BacktestRepository(markets._client).load_finished_matches():
             matches_by_id[finished.id] = finished
     except Exception:

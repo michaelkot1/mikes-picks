@@ -16,6 +16,8 @@ venv/
 # Data & model artifacts (large / regenerable)
 data/raw/
 data/cache/
+data/*.csv
+data/boards/
 *.parquet
 models/*.pkl
 models/*.joblib

@@ -12,10 +12,11 @@ from settings import Settings, load_settings
 
 logger = logging.getLogger(__name__)
 
-# Settled after bzzoiro switch: only MLS seasons with non-empty event data.
+# Settled after bzzoiro switch: MLS seasons with non-empty event data.
 # Season metadata exists for older years, but /api/v2/events returns 0 rows
-# before 2025 (verified 2026-07-17). Revisit when historical seasons fill in.
-DEFAULT_BACKFILL_SEASONS = [2025]
+# before 2025 (verified 2026-07-17). 2026 includes scheduled/upcoming fixtures
+# needed to map live Kalshi markets (M6). Revisit when 2019–2024 fill in.
+DEFAULT_BACKFILL_SEASONS = [2025, 2026]
 
 
 def parse_season_spec(spec: str) -> list[int]:

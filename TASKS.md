@@ -4,7 +4,7 @@ Work items per milestone, derived from `PLAN.md`. Work **top-down within the
 current milestone**; check items off as they are completed. One task ≈ one
 focused PR where practical. Reference task IDs in commits/PRs.
 
-**Current milestone: M5 — Edge & signals.** *(M4 complete)*
+**Current milestone: M6 — MLS prediction visibility + buy indicator.** *(M0–M5 complete)*
 
 ## M0 — Bootstrap *(complete)*
 
@@ -223,11 +223,13 @@ focused PR where practical. Reference task IDs in commits/PRs.
 - [x] **M5-4** Paper-trade ledger + metrics: hypothetical P&L with realistic
   fills and fees, hit rate, calibration of traded edges. **No live orders.**
   *Verify:* report over a meaningful live window.
-- [x] **M5-5** Written go/no-go recommendation for M6 based on paper results;
-  requires owner sign-off.
+- [x] **M5-5** Written recommendation artifact for later live-execution
+  gating (formerly framed as “go/no-go for M6”); requires owner sign-off
+  before **M7**.
   *Done (2026-07-17):* machinery + unit evidence landed; recommendation is
-  **provisional / no-go for M6** until a meaningful paper window and owner
-  thresholds exist — see `docs/m5_go_no_go_recommendation.md`.
+  **provisional / no-go for live execution (M7)** until a meaningful paper
+  window and owner thresholds exist — see
+  `docs/m5_go_no_go_recommendation.md`. Visibility board is M6 (unlocked).
 
 ### M5 notes / blockers
 
@@ -238,22 +240,75 @@ focused PR where practical. Reference task IDs in commits/PRs.
 - **M5-4 verify caveat:** “meaningful live window” is **not** yet runnable
   end-to-end — 2026 Kalshi markets vs 2025 Bzzoiro matches remain unmapped
   (see M4 mapping note). Paper simulator + report are covered by tests;
-  production paper report awaits 2026 fixture ingestion or historical
+  production paper report awaits 2026 fixture ingestion (M6-1) or historical
   snapshot archive.
 - **M5-3 verify caveat:** exit-vs-hold comparison is implemented in the paper
   report (`exit_vs_hold_pnl_delta`); whether exits *improve* P&L is an
   empirical question for the future paper window — not claimed here.
-- **Owner decisions still open:** meaningful window, trade size/fill
-  assumptions, objective go/no-go thresholds (`SPEC.md`). Conservative
-  defaults documented in `.env.example` and the recommendation doc.
+- **Owner decisions still open (gate M7, not M6):** meaningful window, trade
+  size/fill assumptions, objective go/no-go thresholds (`SPEC.md`).
+  Conservative defaults documented in `.env.example` and the recommendation
+  doc.
 
-## Backlog — M6 Execution *(gated on M5 + owner sign-off)*
+## M6 — MLS prediction visibility + buy indicator
 
-- [ ] **M6-1** Bankroll and risk policy — owner product decision, belongs in
+Goal: runnable MLS decision board — calibrated model 1X2, fee-adjusted Kalshi
+market, clear BUY/PASS. **No live orders.**
+
+- [ ] **M6-1** Ingest MLS 2026 (incl. scheduled/upcoming) via existing
+  ingestion CLI; rebuild features; rematch `map-active` until mapped 1X2
+  count > 0 when credentials/network allow. Default seasons include 2026.
+  *If live API/DB unavailable:* ship code-path + document exact commands;
+  do not fake secrets.
+  *Partial (2026-07-26, branch `cursor/m6-prediction-board`):*
+  Code path ready — `DEFAULT_BACKFILL_SEASONS = [2025, 2026]`; dry-run
+  fetched **515** MLS 2026 fixtures from Bzzoiro. Live Supabase upsert /
+  `features build` / `map-active` remain **owner/network-gated** (this
+  environment hits DNS `ConnectError` for `*.supabase.co`). Do not fake
+  secrets or upserts; re-run smoke commands §1 below when Supabase resolves.
+- [x] **M6-2** Predict export CLI: fit on finished history only, score
+  upcoming/unfinished pre-kickoff matches, upsert into `predictions`.
+  Command: `python -m signals predict`.
+  *Done:* `src/signals/predict.py` + CLI; chronological holdout isotonic
+  when enough finished history; unit + fake-client persist tests pass.
+- [x] **M6-3** Human-readable board: `python -m signals board` printing
+  per-match teams, kickoff, model p_home/draw/away, market break-even /
+  implied, edge, BUY/PASS + reason via `EntryPolicy` / edge helpers.
+  *Done:* `board` subcommand + `compute_board_edge` + table formatter;
+  human table on stderr by default (JSON on stdout; `--no-table` to
+  suppress). BUY is `EntryPolicy` indicator only (`live_orders: false`).
+- [x] **M6-4** Optional CSV under gitignored `data/`; smoke commands
+  documented below.
+  *Done:* `--csv data/board.csv`; `.gitignore` covers `data/*.csv` and
+  `data/boards/`.
+- [x] **M6-5** Docs alignment: PLAN M6 = visibility, former execution → M7;
+  TASKS current milestone M6; go/no-go doc points next step = M6 visibility.
+
+### M6 owner smoke commands
+
+```bash
+# 1) Ingest 2025–2026 — owner/network-gated (needs soccer_api_key + supabase_*)
+uv run python -m ingestion.cli backfill --seasons 2025-2026
+uv run python -m features build
+uv run python -m markets map-active
+uv run python -m markets snapshot-all   # quotes for the board
+
+# 2) Fit + export predictions, then print the decision board
+#    (human table → stderr by default; JSON summary → stdout)
+uv run python -m signals predict --model poisson --persist
+uv run python -m signals board --model-version poisson-independent-v1
+# optional CSV (gitignored under data/); --no-table keeps JSON-only stdout
+uv run python -m signals board --model-version poisson-independent-v1 \
+  --csv data/board.csv
+```
+
+## Backlog — M7 Execution *(gated on paper evidence + owner sign-off)*
+
+- [ ] **M7-1** Bankroll and risk policy — owner product decision, belongs in
   `SPEC.md` before any implementation.
-- [ ] **M6-2** Order placement through Kalshi with position limits and a kill
+- [ ] **M7-2** Order placement through Kalshi with position limits and a kill
   switch.
-- [ ] **M6-3** Live monitoring: fills vs. expected prices, realized edge vs.
+- [ ] **M7-3** Live monitoring: fills vs. expected prices, realized edge vs.
   modeled edge.
 
 ## Open items / notes
@@ -298,9 +353,10 @@ focused PR where practical. Reference task IDs in commits/PRs.
   is M5. The `backtest_runs` migration and the live-snapshot extension were
   applied to the remote project with M4 (`supabase db push`, 2026-07-17).
 - `SPEC.md` does not exist yet (owner-owned). Tasks that need product
-  decisions (M5-5 thresholds, M6-1) are blocked on it. M5-5 recommendation
-  artifact exists as provisional no-go:
-  `docs/m5_go_no_go_recommendation.md`.
+  decisions (M5-5 thresholds for **M7**, M7-1 bankroll) are blocked on it.
+  M5-5 recommendation artifact exists as provisional no-go for live
+  execution: `docs/m5_go_no_go_recommendation.md`. **M6 visibility is not
+  gated on SPEC.**
 - **M5 defaults (2026-07-17):** until SPEC defines policy —
   `signal_min_entry_edge=0.03`, `signal_uncertainty_margin=0.02`,
   `signal_exit_edge_floor=0.0`, `signal_profit_lock_dollars=0.05`,

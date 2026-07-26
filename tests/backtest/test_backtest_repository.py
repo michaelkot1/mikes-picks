@@ -39,6 +39,18 @@ def test_load_finished_matches_paginates_past_the_page_size() -> None:
     assert all(m.is_finished for m in matches)
 
 
+def test_load_all_matches_includes_unfinished() -> None:
+    client = FakeSupabaseClient()
+    for index in range(5):
+        client.tables["matches"].append(seed_match_row(index))
+    client.tables["matches"].append(seed_match_row(5, status="NS"))
+
+    matches = BacktestRepository(client, page_size=3).load_all_matches()
+    assert len(matches) == 6
+    assert matches[-1].id == "m005"
+    assert not matches[-1].is_finished
+
+
 def match_record(index: int, score: tuple[int, int]) -> MatchRecord:
     return MatchRecord(
         id=f"m{index}",
