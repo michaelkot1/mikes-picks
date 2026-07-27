@@ -1,4 +1,11 @@
-"""Kalshi-first slate ingest: today's bettable players → focused LiveTennis fetch."""
+"""Kalshi-first slate ingest: today's bettable players → focused LiveTennis fetch.
+
+Live/ops path is **today-player scoped**: Kalshi open markets filtered with
+``today_only=True``, scheduled fixtures gated to UTC today, and history
+limited to ``default_slate_history_window`` (not full-season). Full-season
+``backfill --seasons`` remains the explicit escape hatch for research /
+walk-forward feature builds.
+"""
 
 from __future__ import annotations
 

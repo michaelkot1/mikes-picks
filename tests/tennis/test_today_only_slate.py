@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from tennis.ingestion.models import NormalizedPlayer, NormalizedTennisMatch
 from tennis.ingestion.slate import (
+    DEFAULT_SLATE_HISTORY_DAYS,
+    LIVETENNIS_HISTORY_EARLIEST,
+    default_slate_history_window,
     filter_scheduled_matches_for_utc_today,
     run_slate_from_settings,
 )
@@ -114,6 +117,41 @@ def test_run_slate_from_settings_today_only_player_set() -> None:
     assert set(summary.player_names) == {"Corentin Moutet", "Jenson Brooksby"}
     assert summary.kalshi_events == ["KXATPMATCH-26JUL26BROMOU"]
     assert "Grigor Dimitrov" not in summary.player_names
+
+
+def test_default_slate_history_window_is_narrow_not_full_season() -> None:
+    today = date(2026, 7, 26)
+    start, stop = default_slate_history_window(today=today)
+    assert stop == today
+    assert start == max(
+        LIVETENNIS_HISTORY_EARLIEST, today - timedelta(days=DEFAULT_SLATE_HISTORY_DAYS)
+    )
+    assert (stop - start).days <= DEFAULT_SLATE_HISTORY_DAYS
+    # Must not stretch back to Jan 1 of the season.
+    assert start > date(2026, 1, 1)
+
+
+def test_extract_slate_today_only_false_allows_multi_day() -> None:
+    markets = [
+        {
+            "event_ticker": "KXATPMATCH-26JUL26BROMOU",
+            "yes_sub_title": "A",
+            "no_sub_title": "B",
+        },
+        {
+            "event_ticker": "KXATPMATCH-27JUL26GIRHEW",
+            "yes_sub_title": "C",
+            "no_sub_title": "D",
+        },
+    ]
+    names, events = extract_slate_from_markets(
+        markets, today=date(2026, 7, 26), today_only=False
+    )
+    assert set(events) == {
+        "KXATPMATCH-26JUL26BROMOU",
+        "KXATPMATCH-27JUL26GIRHEW",
+    }
+    assert set(names) == {"A", "B", "C", "D"}
 
 
 def test_filter_scheduled_matches_for_utc_today() -> None:

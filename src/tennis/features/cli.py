@@ -9,7 +9,13 @@ from datetime import datetime, timezone
 
 from settings import load_settings
 from tennis.features.builder import FeatureConfig, build_features
-from tennis.features.ratings import EloConfig, build_rating_states
+from tennis.features.ratings import (
+    CAREER_MODEL_VERSION,
+    SURFACE_MODEL_VERSION,
+    WELO_MODEL_VERSION,
+    EloConfig,
+    build_rating_states,
+)
 from tennis.features.repository import TennisFeatureRepository
 from tennis.features.validation import validate_feature_rows
 
@@ -29,6 +35,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Compute and validate rows without upserting to Supabase",
     )
     return parser
+
+
+def _elo_config_for_version(version: str) -> EloConfig:
+    if version == SURFACE_MODEL_VERSION:
+        return EloConfig.surface()
+    if version == WELO_MODEL_VERSION:
+        return EloConfig.welo()
+    if version == CAREER_MODEL_VERSION:
+        return EloConfig.career()
+    # Unknown label: career mechanics with the requested version string.
+    return EloConfig(model_version=version)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -55,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         ratings = build_rating_states(
             matches,
-            config=EloConfig(model_version=args.rating_version),
+            config=_elo_config_for_version(args.rating_version),
         )
         validate_feature_rows(features, matches)
         if args.dry_run:

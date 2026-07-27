@@ -9,7 +9,7 @@ This vertical is **parallel to** MLS (`TASKS.md`) — do not check off
 soccer tasks here, and do not implement tennis by mutating soccer
 tables/models.
 
-**Current milestone: T-M2 — Features.**
+**Current milestone: T-M3 — Baseline models + walk-forward.**
 
 ## T-M0 — Bootstrap
 
@@ -112,7 +112,8 @@ tables/models.
   surface Elo state as a versioned follow-on in the same milestone if
   capacity allows. *Verify:* deterministic rebuild; state at T uses only
   matches before T.
-  → Career Elo in `src/tennis/features/ratings.py`; surface Elo deferred.
+  → Career Elo in `src/tennis/features/ratings.py`; surface Elo completed
+  in **T3-4** (`tennis-elo-surface-v1`).
 - [x] **T2-5** Retirement / walkover handling policy encoded in feature
   + rating updates (exclude vs. count as loss — pick one, test it).
   *Verify:* fixtures cover retired matches.
@@ -120,25 +121,40 @@ tables/models.
 
 ## T-M3 — Baseline models + walk-forward
 
-- [ ] **T3-1** Walk-forward backtest harness for binary match winner
+- [x] **T3-1** Walk-forward backtest harness for binary match winner
   (`src/tennis/backtest/`) with Brier / log loss / reliability; persist
   `tennis_backtest_runs`. *Verify:* constant-probability dummy model
   metrics match hand computation.
-- [ ] **T3-2** Rank / ranking-points baseline. *Verify:* reported via
+  → `src/tennis/backtest/{harness,metrics,repository}.py`; migration
+  `supabase/migrations/20260727010000_create_tennis_backtest_runs.sql`
+  (remote apply via MCP 2026-07-26). Tests:
+  `tests/tennis/test_backtest_harness.py`.
+- [x] **T3-2** Rank / ranking-points baseline. *Verify:* reported via
   harness.
-- [ ] **T3-3** Career Elo (538-style K schedule). *Verify:* beats rank
+  → `src/tennis/models/rank.py` (`tennis-rank-baseline-v1`).
+- [x] **T3-3** Career Elo (538-style K schedule). *Verify:* beats rank
   baseline on log loss / Brier on walk-forward (or document failure
   honestly).
-- [ ] **T3-4** Surface Elo. *Verify:* compared to career Elo by surface
+  → `src/tennis/models/elo.py` `CareerEloModel`; sequential `observe`
+  after same-start batch; synthetic walk-forward comparable to rank
+  (no catastrophic regression). Live season bake-off pending data.
+- [x] **T3-4** Surface Elo. *Verify:* compared to career Elo by surface
   strata.
-- [ ] **T3-5** WElo (scoreline-weighted). *Verify:* ladder comparison
+  → `EloConfig.surface()` / `SurfaceEloModel`
+  (`tennis-elo-surface-v1`); strata in `state_payload.surface`.
+- [x] **T3-5** WElo (scoreline-weighted). *Verify:* ladder comparison
   vs Elo / surface Elo.
-- [ ] **T3-6** Calibrated logistic or LightGBM challenger on leakage-safe
+  → `WEloModel` / `EloConfig.welo()` (`tennis-welo-v1`); set-fraction
+  actual from clean `set_scores`; retirements excluded via policy.
+- [x] **T3-6** Calibrated logistic or LightGBM challenger on leakage-safe
   features; calibration fit on held-forward folds only. *Verify:*
   reliability improves without catastrophic log-loss regression.
-- [ ] **T3-7** Market baseline stub that becomes active once T-M4
+  → sklearn `LogisticFeatureModel` (`tennis-logistic-v1`); isotonic via
+  `calibrate_run` (earlier folds only). No lightgbm dependency added.
+- [x] **T3-7** Market baseline stub that becomes active once T-M4
   snapshots exist; always report edge vs Kalshi mid when data present.
   *Verify:* harness skips cleanly before snapshots; compares after.
+  → `src/tennis/models/market.py` returns `None` without snapshot map.
 
 ## T-M4 — Kalshi tennis discovery / map / snapshot
 
