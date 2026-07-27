@@ -39,7 +39,8 @@ PRIMARY_SERIES = frozenset(TENNIS_SERIES)
 DEFAULT_ARTIFACT = Path("docs/tennis/m4_market_discovery.json")
 EXAMPLE_EVENT_TICKER = "KXATPMATCH-26JUL27GIRHEW"
 
-# Event tickers look like KXATPMATCH-26JUL26BROMOU (DD + MON + YY + stem).
+# Event tickers look like KXATPMATCH-26JUL27GIRHEW (YY + MON + DD + stem).
+# Live Kalshi uses year-first tokens: 26JUL27 == 2026-07-27 (not DDMMMYY).
 _EVENT_DATE_TOKEN_RE = re.compile(
     r"^(?:KXATPMATCH|KXWTAMATCH)-(\d{2}[A-Z]{3}\d{2})",
     re.IGNORECASE,
@@ -303,16 +304,18 @@ def fetch_open_tennis_markets(settings: Settings) -> list[dict[str, Any]]:
 def parse_kalshi_event_date_token(event_ticker: str) -> date | None:
     """Parse the UTC calendar-date token from a Kalshi tennis event ticker.
 
-    Example: ``KXATPMATCH-26JUL26BROMOU`` → ``date(2026, 7, 26)``.
+    Token shape is ``YY`` + ``MON`` + ``DD`` (year-first).
+    Example: ``KXATPMATCH-26JUL27GIRHEW`` → ``date(2026, 7, 27)``.
+    ``KXATPMATCH-26JUL26BROMOU`` → ``date(2026, 7, 26)``.
     """
     text = (event_ticker or "").strip().upper()
     match = _EVENT_DATE_TOKEN_RE.match(text)
     if not match:
         return None
     token = match.group(1).upper()
-    day = int(token[:2])
+    year = 2000 + int(token[:2])
     month = _MONTH_ABBR_TO_NUM.get(token[2:5])
-    year = 2000 + int(token[5:7])
+    day = int(token[5:7])
     if month is None:
         return None
     try:
@@ -360,8 +363,8 @@ def extract_slate_from_markets(
     """Extract unique player names and event tickers from open tennis markets.
 
     When ``today_only`` is True (default), only events whose ticker embeds
-    today's **UTC** calendar date (e.g. ``26JUL26``) contribute players.
-    History fetch for those players is unchanged elsewhere.
+    today's **UTC** calendar date (e.g. ``26JUL27`` for 2026-07-27) contribute
+    players. History fetch for those players is unchanged elsewhere.
     """
     scoped = (
         filter_markets_for_utc_today(markets, today=today)

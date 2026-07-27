@@ -20,11 +20,15 @@ from tennis.markets.discovery import (
 
 
 def test_parse_kalshi_event_date_token() -> None:
+    # Kalshi tennis tokens are YY + MON + DD (year-first).
     assert parse_kalshi_event_date_token("KXATPMATCH-26JUL26BROMOU") == date(
         2026, 7, 26
     )
-    assert parse_kalshi_event_date_token("KXWTAMATCH-27JUL26SAMNOS") == date(
+    assert parse_kalshi_event_date_token("KXWTAMATCH-26JUL27SAMNOS") == date(
         2026, 7, 27
+    )
+    assert parse_kalshi_event_date_token("KXATPMATCH-26JUL28GIRHEW") == date(
+        2026, 7, 28
     )
     assert parse_kalshi_event_date_token("KXATPMATCH-TEST") is None
 
@@ -42,12 +46,12 @@ def test_today_only_slate_excludes_tomorrow_event_players() -> None:
             "no_sub_title": "Corentin Moutet",
         },
         {
-            "event_ticker": "KXATPMATCH-27JUL26GIRHEW",
+            "event_ticker": "KXATPMATCH-26JUL27GIRHEW",
             "yes_sub_title": "Marcos Giron",
             "no_sub_title": "Pierre-Hugues Herbert",
         },
         {
-            "event_ticker": "KXATPMATCH-27JUL26GIRHEW",
+            "event_ticker": "KXATPMATCH-26JUL27GIRHEW",
             "yes_sub_title": "Pierre-Hugues Herbert",
             "no_sub_title": "Marcos Giron",
         },
@@ -89,7 +93,7 @@ def test_run_slate_from_settings_today_only_player_set() -> None:
             "no_sub_title": "Jenson Brooksby",
         },
         {
-            "event_ticker": "KXATPMATCH-27JUL26KOUDIM",
+            "event_ticker": "KXATPMATCH-26JUL27KOUDIM",
             "yes_sub_title": "Grigor Dimitrov",
             "no_sub_title": "Moise Kouame",
         },
@@ -139,7 +143,7 @@ def test_extract_slate_today_only_false_allows_multi_day() -> None:
             "no_sub_title": "B",
         },
         {
-            "event_ticker": "KXATPMATCH-27JUL26GIRHEW",
+            "event_ticker": "KXATPMATCH-26JUL27GIRHEW",
             "yes_sub_title": "C",
             "no_sub_title": "D",
         },
@@ -149,7 +153,7 @@ def test_extract_slate_today_only_false_allows_multi_day() -> None:
     )
     assert set(events) == {
         "KXATPMATCH-26JUL26BROMOU",
-        "KXATPMATCH-27JUL26GIRHEW",
+        "KXATPMATCH-26JUL27GIRHEW",
     }
     assert set(names) == {"A", "B", "C", "D"}
 

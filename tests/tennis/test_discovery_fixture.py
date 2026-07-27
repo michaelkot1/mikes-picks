@@ -107,8 +107,8 @@ def test_group_markets_by_event() -> None:
         ),
         normalize_discovered_market(
             {
-                "ticker": "KXATPMATCH-27JUL26GIRHEW-GIR",
-                "event_ticker": "KXATPMATCH-27JUL26GIRHEW",
+                "ticker": "KXATPMATCH-26JUL27GIRHEW-GIR",
+                "event_ticker": "KXATPMATCH-26JUL27GIRHEW",
                 "series_ticker": "KXATPMATCH",
                 "title": "Will Marcos Giron win?",
                 "yes_sub_title": "Marcos Giron",
@@ -120,7 +120,7 @@ def test_group_markets_by_event() -> None:
     grouped = group_markets_by_event(markets)
     assert list(grouped) == [
         "KXATPMATCH-26JUL26BROMOU",
-        "KXATPMATCH-27JUL26GIRHEW",
+        "KXATPMATCH-26JUL27GIRHEW",
     ]
     assert len(grouped["KXATPMATCH-26JUL26BROMOU"]) == 2
 
@@ -142,8 +142,8 @@ def test_filter_discovered_today_only_excludes_tomorrow() -> None:
         ),
         normalize_discovered_market(
             {
-                "ticker": "KXATPMATCH-27JUL26GIRHEW-GIR",
-                "event_ticker": "KXATPMATCH-27JUL26GIRHEW",
+                "ticker": "KXATPMATCH-26JUL27GIRHEW-GIR",
+                "event_ticker": "KXATPMATCH-26JUL27GIRHEW",
                 "series_ticker": "KXATPMATCH",
                 "title": "Will Giron win?",
                 "yes_sub_title": "Marcos Giron",

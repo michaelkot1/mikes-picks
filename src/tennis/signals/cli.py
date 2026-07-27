@@ -1,4 +1,4 @@
-"""Tennis signals CLI: board, edges, paper, report, gated execute.
+"""Tennis signals CLI: board, edges, paper, report, review, gated execute.
 
 Board (T6-2) fits the best calibrated model on finished history, scores
 today's scheduled mapped matches, and renders a BUY/PASS decision table.
@@ -7,8 +7,10 @@ markets/matches (aligned with slate ingest). ``load_matches(today_only=True)``
 still uses a today∪today+1 window for map/board discovery; execute applies
 an additional exact-UTC-today filter. Pass ``--all-open`` only for deliberate
 historical scoring. Paper replay may use a fixture window independent of
-today-only. Live POSTs require ``tennis_live_orders=true`` (default false;
-independent of MLS ``live_orders``).
+today-only. Review (T8-5) scores **all** persisted predictions vs finished
+outcomes (not only accepted paper trades). Live POSTs require
+``tennis_live_orders=true`` (default false; independent of MLS
+``live_orders``).
 """
 
 from __future__ import annotations
@@ -98,6 +100,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="freeze UTC today as YYYY-MM-DD (tests / replay)",
     )
+    board.add_argument(
+        "--all-open",
+        action="store_true",
+        help=(
+            "score all mapped scheduled matches (disable today-only "
+            "UTC schedule window; demo / research only)"
+        ),
+    )
 
     edges = sub.add_parser(
         "edges",
@@ -155,6 +165,30 @@ def build_parser() -> argparse.ArgumentParser:
         "--model-version",
         default=None,
         help="optional filter; empty ledger still returns a valid report",
+    )
+
+    review = sub.add_parser(
+        "review",
+        help=(
+            "score ALL persisted predictions vs finished outcomes "
+            "(Brier / log loss; vs market mid when available)"
+        ),
+    )
+    review.add_argument(
+        "--model-version",
+        default=None,
+        help="optional model_version filter",
+    )
+    review.add_argument(
+        "--day",
+        type=str,
+        default=None,
+        help="filter by kickoff UTC date YYYY-MM-DD",
+    )
+    review.add_argument(
+        "--include-rows",
+        action="store_true",
+        help="include per-prediction scored rows in JSON output",
     )
 
     execute = sub.add_parser(
@@ -248,6 +282,8 @@ def _dispatch(
         return _run_paper(args, settings, client)
     if args.command == "report":
         return _run_report(args, client)
+    if args.command == "review":
+        return _run_review(args, client)
     if args.command == "execute":
         return _run_execute(
             args, settings, client, kalshi_client=kalshi_client
@@ -260,9 +296,10 @@ def _run_board(
 ) -> dict[str, Any]:
     """T6-1/T6-2: fit on finished history, score today's scheduled mapped matches,
     render BUY/PASS board. Model fit uses only finished matches; predictions
-    only for scheduled upcoming mapped matches (today_only=True).
+    only for scheduled upcoming mapped matches (today_only default).
     """
     today = _parse_today(args.today) if args.today else datetime.now(timezone.utc).date()
+    today_only = not bool(getattr(args, "all_open", False))
     market_repo = TennisMarketRepository(client)
     signal_repo = TennisSignalRepository(client)
 
@@ -274,9 +311,20 @@ def _run_board(
     model = CareerEloModel()
     model.fit(finished)
 
-    today_matches = market_repo.load_matches(today=today, today_only=True)
-    today_match_ids = {m.id for m in today_matches}
-    scheduled = [m for m in today_matches if m.status == "scheduled"]
+    candidate_matches = market_repo.load_matches(today=today, today_only=today_only)
+    if not today_only:
+        # Avoid scoring the entire scheduled history under --all-open:
+        # only matches that already have a mapped market.
+        mapped_ids = {
+            str(row["match_id"])
+            for row in market_repo.load_mappings()
+            if row.get("mapping_status") == "mapped" and row.get("match_id")
+        }
+        candidate_matches = [m for m in candidate_matches if m.id in mapped_ids]
+    today_match_ids = {m.id for m in candidate_matches}
+    # LiveTennis uses upcoming/live; legacy rows may say scheduled.
+    _SCOREABLE = frozenset({"scheduled", "upcoming", "live"})
+    scheduled = [m for m in candidate_matches if m.status in _SCOREABLE]
     scheduled_match_records = {
         m.id: TennisMatchRecord(
             id=m.id,
@@ -380,7 +428,8 @@ def _run_board(
         "command": "board",
         "model_version": model.model_version,
         "today": str(today),
-        "today_only": True,
+        "today_only": today_only,
+        "today_rule": "exact_utc_today" if today_only else "all_open",
         "rows": len(board_rows),
         "buy_count": buy_count,
         "pass_count": len(board_rows) - buy_count,
@@ -893,6 +942,80 @@ def _run_report(args: argparse.Namespace, client: Any) -> dict[str, Any]:
         "live_orders": LIVE_ORDERS_ENABLED,
         "report": build_paper_report(result).to_payload(),
     }
+
+
+def _run_review(args: argparse.Namespace, client: Any) -> dict[str, Any]:
+    """T8-5: score all persisted predictions vs finished outcomes (+ optional mid)."""
+    from tennis.signals.review import (
+        market_mids_from_snapshots,
+        score_prediction_rows,
+    )
+
+    signal_repo = TennisSignalRepository(client)
+    market_repo = TennisMarketRepository(client)
+    day = _parse_today(args.day) if args.day else None
+
+    prediction_rows = signal_repo.load_predictions(model_version=args.model_version)
+    match_rows = _load_match_rows_for_review(client)
+
+    kickoff_by_match = {
+        str(row["match_id"]): _parse_dt(row["kickoff_at"])
+        for row in prediction_rows
+        if row.get("match_id") and row.get("kickoff_at")
+    }
+    mappings = market_repo.load_mappings()
+    snapshots_by_ticker: dict[str, list[MarketSnapshot]] = {}
+    for mapping in mappings:
+        if mapping.get("mapping_status") != "mapped":
+            continue
+        if mapping.get("contract_outcome") != "player_a":
+            continue
+        ticker = str(mapping.get("market_ticker") or "")
+        if not ticker or ticker in snapshots_by_ticker:
+            continue
+        snapshots_by_ticker[ticker] = market_repo.load_snapshots_for_ticker(ticker)
+
+    mids = market_mids_from_snapshots(
+        mappings=mappings,
+        snapshots_by_ticker=snapshots_by_ticker,
+        kickoff_by_match=kickoff_by_match,
+    )
+    scored, summary = score_prediction_rows(
+        prediction_rows,
+        match_rows,
+        day=day,
+        model_version=args.model_version,
+        market_mid_by_match=mids,
+    )
+    payload: dict[str, Any] = {
+        "command": "review",
+        "live_orders": LIVE_ORDERS_ENABLED,
+        "tennis_live_orders": False,
+        "summary": summary.to_payload(),
+    }
+    if getattr(args, "include_rows", False):
+        payload["rows"] = [row.to_dict() for row in scored]
+    return payload
+
+
+def _load_match_rows_for_review(client: Any) -> list[dict[str, Any]]:
+    """Load match id / sides / winner fields for prediction review joins."""
+    rows: list[dict[str, Any]] = []
+    start = 0
+    page = 1000
+    while True:
+        result = (
+            client.table("tennis_matches")
+            .select("id,status,player_a_id,player_b_id,winner_player_id,scheduled_start_at")
+            .range(start, start + page - 1)
+            .execute()
+        )
+        batch = list(getattr(result, "data", None) or [])
+        rows.extend(batch)
+        if len(batch) < page:
+            break
+        start += page
+    return rows
 
 
 def _load_match_details(client: Any, match_ids: list[str]) -> list[dict[str, Any]]:

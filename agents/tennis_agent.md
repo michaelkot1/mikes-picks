@@ -10,7 +10,10 @@ data.
 Source of truth for architecture and work order:
 
 - `TENNIS_PLAN.md` — milestones, reuse boundaries, Kalshi series, model ladder
-- `TENNIS_TASKS.md` — checkbox tasks (`T0-*` … `T7.5-*`); work top-down
+- `TENNIS_TASKS.md` — checkbox tasks (`T0-*` … `T8-*`); work top-down
+- Paper-live demo (T-M8, **no live orders**):
+  `uv run python -m tennis.ops paper-demo` → board/persist → later
+  `python -m tennis.signals review` (notes: `docs/tennis/m8_paper_demo_notes.md`)
 
 Do **not** overwrite MLS `PLAN.md` / `TASKS.md` / `SPEC.md` / `AGENTS.md`
 when doing tennis work. Prefer omitting `TENNIS_SPEC.md` until trading
@@ -67,6 +70,9 @@ and say so explicitly.
 - **Set-loss / live entry:** literature supports mid-match modeling, but
   there is **no proven set-loss ROI vs live Kalshi** for this project
   until T-M7.5 says otherwise. Keep Stage 2 offline until then.
+- **Paper-live demo (T-M8):** show Career Elo vs Kalshi mid for today's
+  markets on paper only. Keep `tennis_live_orders=false`. Prefer
+  calibration / Brier vs market over accuracy bragging.
 
 ---
 

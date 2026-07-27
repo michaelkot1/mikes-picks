@@ -9,7 +9,7 @@ This vertical is **parallel to** MLS (`TASKS.md`) — do not check off
 soccer tasks here, and do not implement tennis by mutating soccer
 tables/models.
 
-**Current milestone: T-M7.5 — Set-loss / live second stage research (T-M7 dry-run done; live off).**
+**Current milestone: T-M8 — Paper-live demo / measurement (live orders remain off).**
 
 ## T-M0 — Bootstrap
 
@@ -285,6 +285,50 @@ tables/models.
   → Stage 2 parked; no execute/ExitPolicy coupling. Stage 1 paper
   measurement path documented in `docs/tennis/m75_paper_measurement.md`
   (+ ops checklist cadence).
+
+## T-M8 — Paper-live demo / measurement
+
+Paper-demo only. **Do not** enable `tennis_live_orders`. Career Elo
+board vs Kalshi mid is the demo signal; review all persisted
+predictions vs outcomes (calibration vs market > raw accuracy).
+
+- [x] **T8-1** Add milestone T-M8 to `TENNIS_PLAN.md` / this file;
+  light pointer in `agents/tennis_agent.md` to the paper-live demo
+  path. *Verify:* exit criteria state paper-demo only; live flag stays
+  false.
+- [x] **T8-2** One-command ops wrapper for **today UTC**: slate →
+  map-active → snapshot-today → board `--persist` (optional CSV under
+  `data/boards/`) → paper `--persist` (+ report). Fail clearly if
+  Kalshi / LiveTennis keys missing; print counts (markets, mapped,
+  unmapped, board rows, predictions upserted).
+  *Verify:* `uv run python -m tennis.ops paper-demo --help`.
+  → `src/tennis/ops/` (`paper-demo` subcommand).
+- [x] **T8-3** First live dry-run of the wrapper (or equivalent chain)
+  against real APIs when `.env` has keys. Capture honest counts in
+  `docs/tennis/m8_paper_demo_notes.md` — do not invent data.
+  → 2026-07-27 UTC: today-only markets **0** (90 open markets exist
+  but dated `26JUL26`); board/paper empty; also applied missing
+  remote migration `create_tennis_predictions_edges_paper`.
+- [x] **T8-4** If unmapped markets appear, CLI flag/output listing
+  unmapped `yes_sub_title` for alias remediation (flag, don't guess
+  aliases/player IDs).
+  → `map-active --list-unmapped` + paper-demo default list; helpers in
+  `src/tennis/markets/unmapped.py`.
+- [x] **T8-5** `review` CLI under tennis signals: join persisted
+  predictions → finished matches (+ optional fee-adjusted market mid
+  from snapshots) → Brier / log loss (and vs market if mid available),
+  filterable by day. Unit tests for scoring logic.
+  → `python -m tennis.signals review`; `src/tennis/signals/review.py`;
+  `tests/tennis/test_review_scoring.py`.
+- [x] **T8-6** Paper-demo `--all-open` opt-in + live Jul 27 demo:
+  wire flag through slate/map/snapshot/board/paper (do **not** change
+  execute today-only default); print `open_total` / `today_filtered`;
+  fix Kalshi date token parse to **YYMMMDD** (`26JUL27` = 2026-07-27);
+  treat identical yes/no subtitles as one-sided; board scores
+  upcoming/live as well as scheduled. Live dry-run 2026-07-27:
+  today_filtered **66**, mapped **38**, board_rows **61**, BUY **5**;
+  CSV `data/boards/tennis_board_2026-07-27.csv`. Notes updated in
+  `docs/tennis/m8_paper_demo_notes.md`.
 
 ## Open / blocked
 

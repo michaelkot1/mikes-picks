@@ -306,6 +306,24 @@ separate evidence.
 - **Exit criteria:** research note with metrics vs live/next-tick
   market; explicit go/no-go — default no-go until edge survives fees.
 
+### T-M8 — Paper-live demo / measurement
+
+Ops path to **show what the model predicts live on paper** (not real
+money): today's Kalshi tennis markets → map → snapshot → Career Elo
+board vs fee-adjusted mid → persist predictions → later review all
+persisted predictions vs finished outcomes (Brier / log loss, vs
+market when mid exists). CLI / JSON / CSV only — no dashboard.
+
+Demo signal is **career Elo board vs Kalshi mid**; calibration vs
+market matters more than raw accuracy. **`tennis_live_orders` stays
+false.** Stage 2 set-loss stays parked (T-M7.5 NO-GO).
+
+- **Exit criteria:** one-command today-UTC paper-demo wrapper; review
+  scoring for all persisted predictions (not only accepted paper
+  trades); dry-run notes with honest counts; unmapped `yes_sub_title`
+  listing for alias remediation (flag, don't guess); live flag remains
+  off.
+
 ## 6. Evaluation standards
 
 - Prefer Brier / log loss / reliability over raw accuracy.
@@ -408,7 +426,7 @@ ceilings (not an exhaustive bibliography):
 | File | Purpose |
 | --- | --- |
 | `TENNIS_PLAN.md` | This file — architecture + milestones |
-| `TENNIS_TASKS.md` | Checkbox work items (`T0-*` …) |
+| `TENNIS_TASKS.md` | Checkbox work items (`T0-*` … `T8-*`) |
 | `agents/tennis_agent.md` | Tennis vertical agent overview |
 | `docs/tennis/` | Spikes, discovery JSON, validation artifacts |
 | `PLAN.md` / `TASKS.md` | MLS soccer stack — do not overwrite |

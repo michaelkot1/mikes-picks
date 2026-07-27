@@ -68,6 +68,10 @@ def resolve_market(
             "unmapped",
             note="missing yes_sub_title; ticker crumbs alone are insufficient",
         )
+    # Kalshi often sets no_sub_title equal to yes_sub_title on per-player
+    # YES contracts; treat that as absent opponent evidence (not yes==no).
+    if no_name and names_match(yes_name, no_name):
+        no_name = ""
 
     alias_list = list(aliases)
     yes_players = _resolve_player_ids(yes_name, alias_list)

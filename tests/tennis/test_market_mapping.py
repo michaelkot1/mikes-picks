@@ -95,6 +95,20 @@ def test_clear_match_maps_player_b_side() -> None:
     assert mapping.contract_outcome == "player_b"
 
 
+def test_identical_yes_no_subtitle_maps_one_sided() -> None:
+    """Kalshi often duplicates yes_sub_title into no_sub_title on YES contracts."""
+    market = _market(
+        ticker="KXATPMATCH-26JUL26BROMOU-MOU",
+        event_ticker="KXATPMATCH-26JUL26BROMOU",
+        yes="Corentin Moutet",
+        no="Corentin Moutet",
+    )
+    mapping = resolve_market(market, matches=[CLEAR_MATCH], aliases=ALIASES)
+    assert mapping.mapping_status == "mapped"
+    assert mapping.match_id == "match-moutet-brooksby"
+    assert mapping.contract_outcome == "player_a"
+
+
 def test_missing_alias_is_unmapped() -> None:
     market = _market(
         ticker="KXATPMATCH-26JUL26XXXXXX-ZZZ",

@@ -50,12 +50,22 @@ Execute does **not** fetch full-tour LiveTennis player sets; it reads Supabase m
 
 ## Recommended ops order (today slate → paper measure → dry-run)
 
+One-command paper-live demo (T-M8; **no live orders**):
+
+```bash
+uv run python -m tennis.ops paper-demo --csv
+# later: score ALL persisted predictions vs finished outcomes
+uv run python -m tennis.signals review --day YYYY-MM-DD
+```
+
+Equivalent step-by-step:
+
 ```bash
 # 1. Ingest today's Kalshi-mapped players/fixtures (not full-tour)
 uv run python -m tennis.ingestion slate --allow-live
 
 # 2. Map + snapshot today's markets
-uv run python -m tennis.markets map-active
+uv run python -m tennis.markets map-active --list-unmapped
 uv run python -m tennis.markets snapshot-today
 
 # 3. Board (BUY/PASS indicator) — optional --persist for predictions
@@ -71,7 +81,8 @@ uv run python -m tennis.signals execute --today YYYY-MM-DD
 
 **Paper measurement:** durable buy-in/take-out lives in `tennis_paper_trades` /
 `tennis_paper_fills` via step 4. Details:
-[`m75_paper_measurement.md`](m75_paper_measurement.md).
+[`m75_paper_measurement.md`](m75_paper_measurement.md). T-M8 demo notes:
+[`m8_paper_demo_notes.md`](m8_paper_demo_notes.md).
 
 **Stage 2 set-loss:** researched separately; **NO-GO** and not coupled into
 execute — [`m75_go_no_go.md`](m75_go_no_go.md).

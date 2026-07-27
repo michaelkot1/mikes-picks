@@ -71,6 +71,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="freeze UTC today as YYYY-MM-DD (tests / replay)",
     )
+    map_active.add_argument(
+        "--list-unmapped",
+        action="store_true",
+        help=(
+            "include unmapped/ambiguous yes_sub_title details for alias "
+            "remediation (flag only — does not invent aliases)"
+        ),
+    )
 
     snap = sub.add_parser(
         "snapshot-today",
@@ -154,15 +162,35 @@ def _run_map_active(args: argparse.Namespace, settings: Settings) -> dict[str, A
     repository = _repository(settings)
     with _kalshi_client(settings) as client:
         markets = discover_tennis_markets(client, statuses=("open",))
+    open_total = len(markets)
+    today_filtered_markets = filter_discovered_for_utc_today(markets, today=today)
+    today_filtered = len(today_filtered_markets)
     if today_only:
-        markets = filter_discovered_for_utc_today(markets, today=today)
+        markets = today_filtered_markets
     mappings = resolve_markets(
         markets,
         matches=repository.load_matches(today=today, today_only=today_only),
         aliases=repository.load_player_aliases(),
     )
     repository.upsert_mappings(mappings)
-    return summarize_map_active(markets, mappings, today_only=today_only, today=today)
+    result = summarize_map_active(
+        markets,
+        mappings,
+        today_only=today_only,
+        today=today,
+        open_total=open_total,
+        today_filtered=today_filtered,
+    )
+    if getattr(args, "list_unmapped", False):
+        from tennis.markets.unmapped import (
+            list_unmapped_yes_sub_titles,
+            unique_unmapped_yes_sub_titles,
+        )
+
+        details = list_unmapped_yes_sub_titles(markets, mappings)
+        result["unmapped_details"] = details
+        result["unmapped_yes_sub_titles"] = unique_unmapped_yes_sub_titles(details)
+    return result
 
 
 def _run_snapshot_today(
@@ -173,8 +201,11 @@ def _run_snapshot_today(
     repository = _repository(settings)
     with _kalshi_client(settings) as client:
         markets = discover_tennis_markets(client, statuses=("open",))
+        open_total = len(markets)
+        today_filtered_markets = filter_discovered_for_utc_today(markets, today=today)
+        today_filtered = len(today_filtered_markets)
         if today_only:
-            markets = filter_discovered_for_utc_today(markets, today=today)
+            markets = today_filtered_markets
         # Only snapshot primary match-winner markets in the ops path.
         markets = [m for m in markets if m.is_primary]
         mapped = {
@@ -197,6 +228,8 @@ def _run_snapshot_today(
     return {
         "today_only": today_only,
         "today": today.isoformat(),
+        "open_total": open_total,
+        "today_filtered": today_filtered,
         "markets_discovered": len(markets),
         "snapshots_appended": appended,
         "failed_tickers": failed,
@@ -209,12 +242,14 @@ def summarize_map_active(
     *,
     today_only: bool,
     today: date,
+    open_total: int | None = None,
+    today_filtered: int | None = None,
 ) -> dict[str, Any]:
     by_status: dict[str, int] = {}
     for mapping in mappings:
         by_status[mapping.mapping_status] = by_status.get(mapping.mapping_status, 0) + 1
     by_series = dict(Counter(m.series_ticker for m in markets))
-    return {
+    result: dict[str, Any] = {
         "today_only": today_only,
         "today": today.isoformat(),
         "markets_discovered": len(markets),
@@ -229,6 +264,11 @@ def summarize_map_active(
             m.market_ticker for m in mappings if m.mapping_status == "ambiguous"
         ],
     }
+    if open_total is not None:
+        result["open_total"] = open_total
+    if today_filtered is not None:
+        result["today_filtered"] = today_filtered
+    return result
 
 
 def _parse_today(value: str | None) -> date:

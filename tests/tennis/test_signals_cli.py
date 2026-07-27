@@ -41,10 +41,55 @@ def test_execute_subcommand_exists_live_disabled_by_default() -> None:
     assert "edges" in choices
     assert "paper" in choices
     assert "report" in choices
+    assert "review" in choices
     assert "board" in choices
     assert LIVE_ORDERS_ENABLED is False
     args = parser.parse_args(["execute"])
     assert args.all_open is False
+
+
+def test_review_subcommand_empty(capsys) -> None:
+    client = FakeTennisSupabaseClient()
+    code = main(["review", "--day", "2026-07-27"], client=client, settings=_settings())
+    assert code == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["command"] == "review"
+    assert out["summary"]["n_scored"] == 0
+
+
+def test_review_scores_finished_prediction(capsys) -> None:
+    client = FakeTennisSupabaseClient()
+    client.tables["tennis_predictions"].append(
+        {
+            "match_id": "match-1",
+            "model_version": "tennis-elo-career-v1",
+            "predicted_at": "2026-07-27T12:00:00Z",
+            "kickoff_at": "2026-07-27T18:00:00Z",
+            "p_player_a": 0.75,
+            "p_player_b": 0.25,
+        }
+    )
+    client.tables["tennis_matches"].append(
+        {
+            "id": "match-1",
+            "status": "finished",
+            "player_a_id": "pa",
+            "player_b_id": "pb",
+            "winner_player_id": "pa",
+            "scheduled_start_at": "2026-07-27T18:00:00Z",
+        }
+    )
+    code = main(
+        ["review", "--day", "2026-07-27", "--include-rows"],
+        client=client,
+        settings=_settings(),
+    )
+    assert code == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["summary"]["n_scored"] == 1
+    assert out["summary"]["model_brier"] is not None
+    assert len(out["rows"]) == 1
+    assert out["rows"][0]["outcome_a"] == 1
 
 
 def test_edges_defaults_today_only() -> None:

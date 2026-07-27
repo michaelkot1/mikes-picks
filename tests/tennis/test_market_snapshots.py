@@ -99,8 +99,8 @@ def test_map_snapshot_path_excludes_tomorrow_markets() -> None:
         ),
         normalize_discovered_market(
             {
-                "ticker": "KXATPMATCH-27JUL26GIRHEW-GIR",
-                "event_ticker": "KXATPMATCH-27JUL26GIRHEW",
+                "ticker": "KXATPMATCH-26JUL27GIRHEW-GIR",
+                "event_ticker": "KXATPMATCH-26JUL27GIRHEW",
                 "series_ticker": "KXATPMATCH",
                 "title": "Will Giron win?",
                 "yes_sub_title": "Marcos Giron",
@@ -130,4 +130,4 @@ def test_map_snapshot_path_excludes_tomorrow_markets() -> None:
     assert summary["today_only"] is True
     assert summary["today"] == "2026-07-26"
     assert summary["markets_discovered"] == 1
-    assert "KXATPMATCH-27JUL26GIRHEW-GIR" not in summary["unmapped_tickers"]
+    assert "KXATPMATCH-26JUL27GIRHEW-GIR" not in summary["unmapped_tickers"]

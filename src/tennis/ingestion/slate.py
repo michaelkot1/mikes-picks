@@ -46,10 +46,13 @@ def fetch_kalshi_slate(
     settings: Settings,
     *,
     today: date | None = None,
+    today_only: bool = True,
 ) -> tuple[list[str], list[str]]:
-    """Discover open Kalshi tennis markets for today's UTC date only."""
+    """Discover open Kalshi tennis markets (today-token filter by default)."""
     markets = fetch_open_tennis_markets(settings)
-    return extract_slate_from_markets(markets, today=today, today_only=True)
+    return extract_slate_from_markets(
+        markets, today=today, today_only=today_only
+    )
 
 
 def filter_scheduled_matches_for_utc_today(
@@ -77,6 +80,7 @@ def run_slate_ingest(
     dry_run: bool = False,
     include_scheduled: bool = True,
     today: date | None = None,
+    today_only: bool = True,
 ) -> TennisSlateIngestSummary:
     """Fetch live/scheduled + narrow history for Kalshi slate players only."""
     slate_set = set(player_names)
@@ -108,10 +112,12 @@ def run_slate_ingest(
                     logger.debug(
                         "LiveTennis %s fetch skipped (%s)", status, type(exc).__name__
                     )
-            # Second gate: scheduled/upcoming fixtures limited to UTC today.
-            scheduled_matches = filter_scheduled_matches_for_utc_today(
-                scheduled_matches, today=slate_today
-            )
+            # Second gate: scheduled/upcoming fixtures limited to UTC today
+            # unless today_only=False (--all-open paper-demo path).
+            if today_only:
+                scheduled_matches = filter_scheduled_matches_for_utc_today(
+                    scheduled_matches, today=slate_today
+                )
 
     history_matches = provider.fetch_matches(date_start=date_start, date_stop=date_stop)
 
@@ -160,6 +166,7 @@ def run_slate_from_settings(
     repository: TennisMatchRepository | None = None,
     kalshi_markets: list[dict] | None = None,
     today: date | None = None,
+    today_only: bool = True,
 ) -> TennisSlateIngestSummary:
     """CLI entry: discover Kalshi slate, fetch focused LiveTennis, upsert."""
     if not dry_run and not allow_live:
@@ -182,11 +189,11 @@ def run_slate_from_settings(
 
     if kalshi_markets is not None:
         player_names, kalshi_events = extract_slate_from_markets(
-            kalshi_markets, today=slate_today, today_only=True
+            kalshi_markets, today=slate_today, today_only=today_only
         )
     else:
         player_names, kalshi_events = fetch_kalshi_slate(
-            resolved_settings, today=slate_today
+            resolved_settings, today=slate_today, today_only=today_only
         )
 
     if not player_names:
@@ -240,6 +247,7 @@ def run_slate_from_settings(
             date_stop=date_stop,
             dry_run=dry_run,
             today=slate_today,
+            today_only=today_only,
         )
     finally:
         close = getattr(resolved_provider, "close", None)
