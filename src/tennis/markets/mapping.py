@@ -27,13 +27,14 @@ from tennis.markets.models import TennisContractOutcome, TennisMarketMatchMappin
 
 @dataclass(frozen=True)
 class TennisMatchRow:
-    """Minimal match projection needed for mapping."""
+    """Minimal match projection needed for mapping / board display."""
 
     id: str
     scheduled_start_at: datetime
     player_a_id: str
     player_b_id: str
     status: str
+    set_scores: object | None = None
 
 
 @dataclass(frozen=True)

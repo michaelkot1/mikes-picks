@@ -9,7 +9,7 @@ This vertical is **parallel to** MLS (`TASKS.md`) — do not check off
 soccer tasks here, and do not implement tennis by mutating soccer
 tables/models.
 
-**Current milestone: T-M8 — Paper-live demo / measurement (live orders remain off).**
+**Current milestone: T-M9 — Live odds display (display-only; live orders remain off).**
 
 ## T-M0 — Bootstrap
 
@@ -329,6 +329,70 @@ predictions vs outcomes (calibration vs market > raw accuracy).
   today_filtered **66**, mapped **38**, board_rows **61**, BUY **5**;
   CSV `data/boards/tennis_board_2026-07-27.csv`. Notes updated in
   `docs/tennis/m8_paper_demo_notes.md`.
+
+## T-M9 — Live odds display
+
+Display-only live board of favorable Kalshi tennis odds. Reuse T-M6
+board / T-M8 paper-demo assembly — **do not fork** edge math or
+`EntryPolicy`. **Do not** enable `tennis_live_orders`. Multi-model
+display ≠ Stage 2 trading (T-M7.5 stays NO-GO).
+
+- [x] **T9-1** Record UI tech decision in `docs/tennis/m9_ui_decision.md`
+  (default **Streamlit** per `TENNIS_PLAN.md` T-M9; note FastAPI+HTML
+  override if owner rejects). Point `TENNIS_PLAN.md` / this file /
+  `agents/tennis_agent.md` at the live display path. *Verify:* decision
+  dated; exit criteria remain display-only; live flag stays false.
+- [x] **T9-2** Extract a shared **board assembly** read path used by CLI
+  and display: today slate → mapped markets → latest snapshots →
+  `TennisBoardRow` fields (`match_id`, players, `kickoff_at`,
+  `contract_outcome`, `market_ticker`, `model_probability`, break-even,
+  `edge`, `conservative_edge`, `decision`, `reason`) plus
+  `tennis_matches.status` / `set_scores` and freshness timestamps.
+  Reuse `compute_board_edge` / `EntryPolicy` — no duplicated BUY math.
+  *Verify:* unit tests that assembly output matches board CLI for a
+  fixture slate; CLI still works.
+  → Prefer something like `src/tennis/signals/board_data.py` (name
+  flexible) called from `signals` board and the display app.
+- [x] **T9-3** **Model registry** keyed by `model_version` for
+  `BinaryMatchModel` implementations already in-repo (career Elo,
+  surface, welo, logistic, rank baseline, market-implied, constant).
+  Unhardcode `CareerEloModel` from board scoring; default remains
+  `tennis-elo-career-v1`. *Verify:* registry resolves ≥2 versions;
+  unknown version fails clearly; board CLI accepts `--model-version`.
+  → `src/tennis/models/registry.py` (or equivalent).
+- [x] **T9-4** Live **refresh** loop for the display process: re-pull
+  Kalshi snapshots for open mapped tickers + refresh
+  `status`/`set_scores` for the today slate on a documented cadence
+  (~15–30s); re-run board assembly for the selected model(s). Surface
+  as-of timestamps (scores, quotes, board). *Verify:* fixture/integration
+  test or smoke that stale timestamps update; no secrets in client.
+  → May call existing slate/map/snapshot helpers; keep service-role
+  reads only (no browser→Supabase).
+- [x] **T9-5** Streamlit (or chosen) **UX**: favorable **BUY** rows
+  primary (sorted/filtered first); PASS secondary; each row shows model
+  P vs fee-adjusted break-even / edge / conservative_edge / reason;
+  players, kickoff, status, set_scores; no fake match clock; no order
+  buttons. *Verify:* documented launch command; owner can read BUY vs
+  PASS without CLI.
+  → `python -m tennis.display` (or `streamlit run …`); package under
+  `src/tennis/display/`.
+- [x] **T9-6** **Post-kickoff / live edge policy** per plan: pre-kickoff
+  full BUY/PASS; in-play show model P + live mid + scores but do **not**
+  silently treat live mid vs pre-match model as a fresh Stage 1 BUY
+  (freeze last pre-kickoff decision and/or label `WATCH` /
+  informational); finished/retired suppress BUY. *Verify:* unit tests
+  for scheduled vs in-play vs finished fixtures; UI badges match policy.
+  → Document exact rule in `docs/tennis/m9_live_edge_policy.md`.
+- [x] **T9-7** Multi-model UI: selector and/or side-by-side for two
+  `model_version`s without rewriting edge math or layout. *Verify:*
+  switching models changes probabilities/decisions only; adding a
+  third registered model needs registry entry + selector option only
+  (extensibility acceptance — no display rewrite).
+- [x] **T9-8** Ops smoke + docs: one-command launch; today-UTC path
+  (optionally chain after paper-demo refresh); capture honest notes in
+  `docs/tennis/m9_display_smoke.md` (counts, refresh, policy). Assert
+  `tennis_live_orders` remains false and no execute UI. *Verify:*
+  smoke checklist runnable; docs committed with redacted/no secrets.
 
 ## Open / blocked
 

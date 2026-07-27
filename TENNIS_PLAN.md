@@ -128,6 +128,7 @@ Kalshi API ──▶ src/markets/kalshi.py ────────────�
 - `src/tennis/markets/` — thin wrappers: tennis series discovery,
   player↔market mapping (may call into `src/markets/kalshi.py`).
 - `src/tennis/signals/` — edge vs Kalshi, paper ledger, board (optional).
+- `src/tennis/display/` — live odds UI (T-M9; Streamlit default; read-only).
 - `src/tennis/backtest/` — walk-forward harness for binary outcomes.
 - `tests/tennis/` — mirrors the above.
 - `docs/tennis/` — discovery spikes, validation notes, go/no-go artifacts.
@@ -220,8 +221,8 @@ Concrete DDL is a T-M1 deliverable via Supabase migrations.
 ## 5. Milestones
 
 Ordered; each has exit criteria. Checkbox work items: `TENNIS_TASKS.md`
-(IDs `T0-*` … `T7-*`, research `T7.5-*`). Aligns with scout **T-M\*** and
-research **T0–T7** naming.
+(IDs `T0-*` … `T9-*`, research `T7.5-*`). Aligns with scout **T-M\*** and
+research **T0–T9** naming.
 
 ### T-M0 — Bootstrap
 
@@ -323,6 +324,136 @@ false.** Stage 2 set-loss stays parked (T-M7.5 NO-GO).
   trades); dry-run notes with honest counts; unmapped `yes_sub_title`
   listing for alias remediation (flag, don't guess); live flag remains
   off.
+
+### T-M9 — Live odds display
+
+**Display-only** live view of favorable Kalshi tennis odds: today's
+slate → mapped markets → model board rows (BUY/PASS) with live match
+status and set scores, continuously refreshed. **No live orders.**
+`tennis_live_orders` stays false. Stage 2 set-loss / mid-match *trading*
+stays parked (T-M7.5 NO-GO); showing live scores next to a pre-match
+edge is UI, not Stage 2 entry.
+
+#### Architecture
+
+Sits on top of T-M6 board math and T-M8 paper-demo assembly — **reuse,
+do not fork** edge / `EntryPolicy` / fee-adjusted break-even:
+
+```
+Kalshi (today slate) ──▶ discover / map / snapshot ──┐
+LiveTennisAPI (status, set_scores) ──▶ tennis_matches ┼──▶ board assembler
+Model registry (BinaryMatchModel by model_version) ──┘         │
+                                                               ▼
+                              read API / service process ──▶ live display
+                              (no browser → Supabase; RLS = service_role)
+```
+
+- **Read path:** a small server-side process (same Python stack) runs or
+  calls the existing board/signal pipeline, assembles `TennisBoardRow`-
+  shaped payloads (plus status / set_scores / freshness), and serves
+  them to the UI. Prefer one assembly function shared with CLI board so
+  CLI and display never disagree on BUY/PASS.
+- **Refresh loop:** periodic re-fetch of (1) Kalshi snapshots for open
+  mapped tickers, (2) `tennis_matches.status` + `set_scores` for the
+  today slate, (3) board re-score for the selected `model_version`(s).
+  Target cadence: ~15–30s for status/scores; snapshots on the same
+  loop or a slightly slower sibling. Surface **as-of timestamps** (board
+  computed-at, last snapshot `observed_at`, last score refresh) so
+  staleness is visible.
+- **Display-only:** no `execute`, no order buttons, no enable-flag UI.
+  Paper-demo / review remain CLI ops paths.
+
+#### UI tech default (decision note)
+
+**Recommended default: Streamlit** under `src/tennis/display/` (or
+`python -m tennis.display` on port **8010**). Rationale: stays on the Python stack the
+owner already runs; one process can call board assembly + refresh;
+tables / filters / model selector are cheap; continuous refresh is
+straightforward (`st.fragment` / timed rerun / meta-refresh). Looks good enough for an
+internal ops board without a frontend build. Decision:
+`docs/tennis/m9_ui_decision.md`; smoke: `docs/tennis/m9_display_smoke.md`.
+
+**Owner override:** FastAPI + simple server-rendered HTML (or HTMX) is
+acceptable if Streamlit’s look/refresh model is rejected — same read
+assembly and security rules. Record the choice in `docs/tennis/m9_*`
+before implementation; do not invent a second parallel data path.
+
+#### UX goals
+
+- **Favorable first:** BUY rows (`conservative_edge >= signal_min_entry_edge`,
+  default 0.03 with uncertainty margin 0.02) are the primary surface —
+  sorted/filtered to the top. PASS is secondary (collapsible or
+  separate section), never competing visually with BUY.
+- **Model vs market clear:** show `model_probability`, fee-adjusted
+  Kalshi break-even, `edge`, `conservative_edge`, and decision reason
+  on every row. Contract outcome + `market_ticker` must be readable.
+- **Match context:** players, scheduled `kickoff_at`, live
+  `status`, and `set_scores` (jsonb — no match clock / point-by-point
+  exists; do not fake a clock).
+- **Freshness:** always show when quotes and scores were last updated;
+  dim or badge stale rows when refresh lags.
+
+#### Multi-model extension
+
+Board today hardcodes `CareerEloModel`. T-M9 **unhardcodes** via a
+small **model registry** keyed by existing `model_version` strings
+(`tennis-elo-career-v1`, surface, welo, logistic, rank baseline,
+market-implied, constant, …) implementing `BinaryMatchModel`.
+
+- UI: **selector** (default career Elo) and/or **side-by-side** columns
+  for 1–2 versions — same edge math, different `model_probability`.
+- Adding a model = register + ensure predictions can be produced for
+  the slate; **do not** rewrite break-even / `EntryPolicy` / display
+  layout for each model.
+- Multi-model **display** ≠ Stage 2 trading and ≠ flipping live orders.
+
+#### Live / post-kickoff edge policy (honest)
+
+Pre-match edge assumes quotes and model P are pre-kickoff. In-play
+Kalshi mids and post-start scorelines **change the meaning** of edge.
+T-M9 must not silently show a pre-match BUY as if it were a live
+edge.
+
+**Default policy (record in m9 docs; implement exactly):**
+
+1. **Pre-kickoff** (`now < kickoff_at`, status scheduled/upcoming):
+   full BUY/PASS from current board math (live snapshot vs model P).
+2. **Post-kickoff / in-play:** still show model P (last fit), live
+   book mid, and set scores — but label the trade signal as
+   **pre-match** (e.g. freeze decision from last snapshot with
+   `observed_at < kickoff_at`, or show live mid as **informational
+   only** with decision = `WATCH` / no BUY). Never present a live mid
+   vs pre-match model as a fresh Stage 1 entry without an explicit
+   badge.
+3. **Finished / retired:** show outcome context; suppress BUY.
+
+No point-by-point model and no match clock in v1 — status + set_scores
+only.
+
+#### Security
+
+- RLS remains **service_role only** — no direct browser → Supabase.
+- Secrets stay in `.env` / server process; never embed Kalshi or
+  Supabase keys in client bundles or Streamlit secrets committed to
+  git.
+- Display process uses the same settings/redaction conventions as
+  other tennis CLIs.
+
+#### Exit criteria
+
+- Documented Streamlit (or owner-overridden) app launches with one
+  command; reads today slate + board without forking edge math.
+- Favorable (BUY) odds are the primary view; model P vs break-even /
+  edge / reason are unambiguous.
+- Live `status` + `set_scores` and Kalshi quotes refresh on a documented
+  cadence; as-of timestamps visible; no fake match clock.
+- Post-kickoff rows follow the honest edge policy (no silent wrong
+  BUY).
+- Model registry + UI selector (or side-by-side) works for at least
+  **two** `model_version`s without rewriting display or `EntryPolicy`.
+- `tennis_live_orders` remains false; no order UI.
+- Smoke path + `docs/tennis/m9_*` notes committed (counts, refresh
+  behavior, policy).
 
 ## 6. Evaluation standards
 
@@ -426,7 +557,7 @@ ceilings (not an exhaustive bibliography):
 | File | Purpose |
 | --- | --- |
 | `TENNIS_PLAN.md` | This file — architecture + milestones |
-| `TENNIS_TASKS.md` | Checkbox work items (`T0-*` … `T8-*`) |
+| `TENNIS_TASKS.md` | Checkbox work items (`T0-*` … `T9-*`) |
 | `agents/tennis_agent.md` | Tennis vertical agent overview |
 | `docs/tennis/` | Spikes, discovery JSON, validation artifacts |
 | `PLAN.md` / `TASKS.md` | MLS soccer stack — do not overwrite |

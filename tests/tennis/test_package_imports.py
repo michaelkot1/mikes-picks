@@ -14,6 +14,7 @@ PACKAGES = [
     "tennis.markets",
     "tennis.signals",
     "tennis.backtest",
+    "tennis.display",
 ]
 
 

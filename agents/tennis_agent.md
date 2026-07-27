@@ -10,10 +10,17 @@ data.
 Source of truth for architecture and work order:
 
 - `TENNIS_PLAN.md` — milestones, reuse boundaries, Kalshi series, model ladder
-- `TENNIS_TASKS.md` — checkbox tasks (`T0-*` … `T8-*`); work top-down
+- `TENNIS_TASKS.md` — checkbox tasks (`T0-*` … `T9-*`); work top-down
+- **Current focus: T-M9 — Live odds display** (display-only Streamlit
+  default; favorable BUY board; continuous status/score/quote refresh).
+  Assembly reuses T-M6 board / T-M8 paper-demo — do not fork edge math.
 - Paper-live demo (T-M8, **no live orders**):
   `uv run python -m tennis.ops paper-demo` → board/persist → later
   `python -m tennis.signals review` (notes: `docs/tennis/m8_paper_demo_notes.md`)
+- Live display (T-M9, **no live orders**):
+  `uv run python -m tennis.display` → http://localhost:8010
+  (Streamlit; decision `docs/tennis/m9_ui_decision.md`).
+  Notes: `docs/tennis/m9_*`.
 
 Do **not** overwrite MLS `PLAN.md` / `TASKS.md` / `SPEC.md` / `AGENTS.md`
 when doing tennis work. Prefer omitting `TENNIS_SPEC.md` until trading
@@ -73,6 +80,15 @@ and say so explicitly.
 - **Paper-live demo (T-M8):** show Career Elo vs Kalshi mid for today's
   markets on paper only. Keep `tennis_live_orders=false`. Prefer
   calibration / Brier vs market over accuracy bragging.
+- **Live odds display (T-M9):** display-only board of favorable (BUY)
+  odds with live `status` / `set_scores` and refreshing Kalshi quotes.
+  Keep `tennis_live_orders=false`; no order UI. Multi-model registry /
+  selector is for **comparing predictions**, not Stage 2 trading and
+  not enabling live execution. Post-kickoff rows must follow the honest
+  live-edge policy in `TENNIS_PLAN.md` T-M9 (no silent wrong BUY).
+- **Live orders gate:** `tennis_live_orders` stays false until paper
+  gates clear **and** explicit owner sign-off (`docs/tennis/m7_ops_checklist.md`).
+  T-M8/T-M9 never flip it.
 
 ---
 

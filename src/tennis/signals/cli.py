@@ -294,158 +294,43 @@ def _dispatch(
 def _run_board(
     args: argparse.Namespace, settings: Settings, client: Any
 ) -> dict[str, Any]:
-    """T6-1/T6-2: fit on finished history, score today's scheduled mapped matches,
-    render BUY/PASS board. Model fit uses only finished matches; predictions
-    only for scheduled upcoming mapped matches (today_only default).
+    """T6-1/T6-2 / T-M9: shared board assembly → BUY/PASS/WATCH table.
+
+    Model fit uses finished matches only; predictions for today's mapped
+    slate. ``--model-version`` resolves via ``tennis.models.registry``.
     """
+    from tennis.models.registry import UnknownModelVersionError
+    from tennis.signals.board_data import assemble_board
+
     today = _parse_today(args.today) if args.today else datetime.now(timezone.utc).date()
     today_only = not bool(getattr(args, "all_open", False))
-    market_repo = TennisMarketRepository(client)
-    signal_repo = TennisSignalRepository(client)
-
-    all_matches = _load_all_tennis_matches(client)
-    finished = [m for m in all_matches if m.is_finished]
-
-    from tennis.models.elo import CareerEloModel
-
-    model = CareerEloModel()
-    model.fit(finished)
-
-    candidate_matches = market_repo.load_matches(today=today, today_only=today_only)
-    if not today_only:
-        # Avoid scoring the entire scheduled history under --all-open:
-        # only matches that already have a mapped market.
-        mapped_ids = {
-            str(row["match_id"])
-            for row in market_repo.load_mappings()
-            if row.get("mapping_status") == "mapped" and row.get("match_id")
-        }
-        candidate_matches = [m for m in candidate_matches if m.id in mapped_ids]
-    today_match_ids = {m.id for m in candidate_matches}
-    # LiveTennis uses upcoming/live; legacy rows may say scheduled.
-    _SCOREABLE = frozenset({"scheduled", "upcoming", "live"})
-    scheduled = [m for m in candidate_matches if m.status in _SCOREABLE]
-    scheduled_match_records = {
-        m.id: TennisMatchRecord(
-            id=m.id,
-            season=m.scheduled_start_at.year,
-            scheduled_start_at=m.scheduled_start_at,
-            player_a_id=m.player_a_id,
-            player_b_id=m.player_b_id,
-            status=m.status,
+    # When --today freezes the slate day, also freeze the policy clock to noon
+    # UTC that day so historical fixtures stay pre_kickoff (T9-6).
+    now = (
+        datetime(today.year, today.month, today.day, 12, 0, tzinfo=timezone.utc)
+        if args.today
+        else None
+    )
+    try:
+        result = assemble_board(
+            client=client,
+            settings=settings,
+            model_version=str(args.model_version),
+            today=today,
+            today_only=today_only,
+            persist=bool(args.persist),
+            now=now,
         )
-        for m in scheduled
-    }
+    except UnknownModelVersionError as exc:
+        raise ValueError(str(exc)) from exc
 
-    from tennis.backtest.harness import PredictionRecord
-
-    predictions = []
-    for match_record in scheduled_match_records.values():
-        prob_a = model.predict_proba(match_record)
-        if prob_a is None:
-            continue
-        pred_record = PredictionRecord(
-            fold_key="board",
-            fold_index=0,
-            season=match_record.season,
-            match_id=match_record.id,
-            scheduled_start_at=match_record.scheduled_start_at,
-            prob_a=prob_a,
-            outcome_a=0,
-        )
-        predictions.append(
-            prediction_from_record(
-                pred_record,
-                model_version=model.model_version,
-                source_run_key="board",
-            )
-        )
-
-    if args.persist and predictions:
-        signal_repo.upsert_predictions(predictions)
-
-    pred_by_match = {p.match_id: p for p in predictions}
-
-    mappings = [
-        _mapping_from_row(row)
-        for row in market_repo.load_mappings()
-        if row.get("mapping_status") == "mapped"
-    ]
-    mappings = [m for m in mappings if m.match_id in today_match_ids]
-
-    player_names = _player_display_names(client)
-    policy = EntryPolicy.from_settings(settings)
-
-    board_rows: list[TennisBoardRow] = []
-    for prediction in sorted(predictions, key=lambda p: (p.kickoff_at, p.match_id)):
-        match_record = scheduled_match_records.get(prediction.match_id)
-        if match_record is None:
-            continue
-        player_a_name = player_names.get(match_record.player_a_id, match_record.player_a_id[:8])
-        player_b_name = player_names.get(match_record.player_b_id, match_record.player_b_id[:8])
-        kickoff = prediction.kickoff_at.isoformat()
-
-        match_mappings = [m for m in mappings if m.match_id == prediction.match_id]
-        if not match_mappings:
-            board_rows.append(
-                TennisBoardRow(
-                    match_id=prediction.match_id,
-                    player_a=player_a_name,
-                    player_b=player_b_name,
-                    kickoff_at=kickoff,
-                    contract_outcome="—",
-                    market_ticker="",
-                    model_probability=prediction.p_player_a,
-                    break_even=None,
-                    edge=None,
-                    conservative_edge=None,
-                    decision="PASS",
-                    reason="no_mapped_market",
-                )
-            )
-            continue
-
-        for mapping in sorted(match_mappings, key=lambda m: m.contract_outcome or ""):
-            board_rows.append(
-                _board_row_tennis(
-                    prediction=prediction,
-                    mapping=mapping,
-                    market_repo=market_repo,
-                    settings=settings,
-                    policy=policy,
-                    player_a=player_a_name,
-                    player_b=player_b_name,
-                    kickoff=kickoff,
-                )
-            )
-
-    buy_count = sum(1 for row in board_rows if row.decision == "BUY")
+    payload = result.to_payload()
     csv_path = None
     if args.csv:
-        csv_path = write_board_csv(board_rows, args.csv)
-
-    payload: dict[str, Any] = {
-        "command": "board",
-        "model_version": model.model_version,
-        "today": str(today),
-        "today_only": today_only,
-        "today_rule": "exact_utc_today" if today_only else "all_open",
-        "rows": len(board_rows),
-        "buy_count": buy_count,
-        "pass_count": len(board_rows) - buy_count,
-        "finished_train": len(finished),
-        "scheduled_scored": len(predictions),
-        "entry_policy": policy.to_payload(),
-        "live_orders": LIVE_ORDERS_ENABLED,
-        "tennis_live_orders": bool(settings.tennis_live_orders),
-        "persisted": bool(args.persist),
-        "note": "BUY is an EntryPolicy indicator only — not a trade command.",
-        "board": [row.to_dict() for row in board_rows],
-    }
-    if csv_path is not None:
+        csv_path = write_board_csv(result.rows, args.csv)
         payload["csv"] = csv_path
     if not getattr(args, "no_table", False):
-        payload["table"] = format_board_table(board_rows)
+        payload["table"] = format_board_table(result.rows)
     return payload
 
 
@@ -460,101 +345,32 @@ def _board_row_tennis(
     player_b: str,
     kickoff: str,
 ) -> TennisBoardRow:
-    snaps = market_repo.load_snapshots_for_ticker(mapping.market_ticker)
-    snapshot = latest_prekickoff_snapshot(snaps, kickoff_at=prediction.kickoff_at)
-    uncertainty = float(settings.signal_uncertainty_margin)
-    if snapshot is None:
-        return TennisBoardRow(
-            match_id=prediction.match_id,
-            player_a=player_a,
-            player_b=player_b,
-            kickoff_at=kickoff,
-            contract_outcome=mapping.contract_outcome or "—",
-            market_ticker=mapping.market_ticker,
-            model_probability=(
-                prediction.probability_for(mapping.contract_outcome)
-                if mapping.contract_outcome
-                else None
-            ),
-            break_even=None,
-            edge=None,
-            conservative_edge=None,
-            decision="PASS",
-            reason="no_prekickoff_snapshot",
-        )
-    try:
-        edge = compute_board_edge(
-            prediction=prediction,
-            mapping=mapping,
-            snapshot=snapshot,
-            uncertainty=uncertainty,
-        )
-    except EdgeComputationError as exc:
-        return TennisBoardRow(
-            match_id=prediction.match_id,
-            player_a=player_a,
-            player_b=player_b,
-            kickoff_at=kickoff,
-            contract_outcome=mapping.contract_outcome or "—",
-            market_ticker=mapping.market_ticker,
-            model_probability=None,
-            break_even=None,
-            edge=None,
-            conservative_edge=None,
-            decision="PASS",
-            reason=f"edge_error:{type(exc).__name__}",
-        )
-    signal = policy.evaluate(edge)
-    return TennisBoardRow(
-        match_id=prediction.match_id,
+    """Legacy helper retained for execute-path callers; prefer board_data."""
+    from tennis.signals.board_data import _board_row_tennis as _shared_row
+    from tennis.signals.live_edge_policy import MatchPhase
+
+    row, _ = _shared_row(
+        prediction=prediction,
+        mapping=mapping,
+        market_repo=market_repo,
+        settings=settings,
+        policy=policy,
         player_a=player_a,
         player_b=player_b,
-        kickoff_at=kickoff,
-        contract_outcome=edge.contract_outcome,
-        market_ticker=edge.market_ticker,
-        model_probability=edge.model_probability,
-        break_even=float(edge.break_even_probability),
-        edge=edge.edge,
-        conservative_edge=edge.conservative_edge,
-        decision="BUY" if signal.should_enter else "PASS",
-        reason=signal.reason,
+        kickoff=kickoff,
+        status="scheduled",
+        set_scores=None,
+        phase=MatchPhase.PRE_KICKOFF,
+        now=datetime.now(timezone.utc),
     )
+    return row
 
 
 def _load_all_tennis_matches(client: Any) -> list[TennisMatchRecord]:
     """Load all tennis_matches rows as TennisMatchRecord for model fitting."""
-    rows: list[dict[str, Any]] = []
-    start = 0
-    page = 1000
-    while True:
-        result = (
-            client.table("tennis_matches")
-            .select("*")
-            .range(start, start + page - 1)
-            .execute()
-        )
-        batch = list(getattr(result, "data", None) or [])
-        rows.extend(batch)
-        if len(batch) < page:
-            break
-        start += page
-    return [
-        TennisMatchRecord(
-            id=str(row["id"]),
-            season=int(row.get("season") or _parse_dt_safe(row["scheduled_start_at"]).year),
-            scheduled_start_at=_parse_dt_safe(row["scheduled_start_at"]),
-            player_a_id=str(row["player_a_id"]),
-            player_b_id=str(row["player_b_id"]),
-            status=str(row.get("status") or "unknown"),
-            surface=row.get("surface"),
-            winner_player_id=(
-                str(row["winner_player_id"]) if row.get("winner_player_id") else None
-            ),
-            is_retirement=bool(row.get("is_retirement") or False),
-            is_walkover=bool(row.get("is_walkover") or False),
-        )
-        for row in rows
-    ]
+    from tennis.signals.board_data import _load_all_tennis_matches as _shared_load
+
+    return _shared_load(client)
 
 
 def _player_display_names(client: Any) -> dict[str, str]:

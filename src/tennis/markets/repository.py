@@ -87,7 +87,7 @@ class TennisMarketRepository:
         eq_filters: dict[str, Any] | None = None
         rows = self._paginate(
             "tennis_matches",
-            "id,scheduled_start_at,player_a_id,player_b_id,status",
+            "id,scheduled_start_at,player_a_id,player_b_id,status,set_scores",
             eq_filters=eq_filters,
             order_by=("scheduled_start_at", False),
         )
@@ -98,6 +98,7 @@ class TennisMarketRepository:
                 player_a_id=str(row["player_a_id"]),
                 player_b_id=str(row["player_b_id"]),
                 status=str(row["status"]),
+                set_scores=row.get("set_scores"),
             )
             for row in rows
         ]

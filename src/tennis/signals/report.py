@@ -61,8 +61,13 @@ class TennisBoardRow:
     break_even: float | None
     edge: float | None
     conservative_edge: float | None
-    decision: str  # BUY | PASS
+    decision: str  # BUY | PASS | WATCH
     reason: str
+    status: str | None = None
+    set_scores: object | None = None
+    policy_phase: str | None = None
+    snapshot_observed_at: str | None = None
+    live_break_even: float | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -78,6 +83,11 @@ class TennisBoardRow:
             "conservative_edge": self.conservative_edge,
             "decision": self.decision,
             "reason": self.reason,
+            "status": self.status,
+            "set_scores": self.set_scores,
+            "policy_phase": self.policy_phase,
+            "snapshot_observed_at": self.snapshot_observed_at,
+            "live_break_even": self.live_break_even,
         }
 
 
@@ -94,6 +104,11 @@ _BOARD_COLUMNS = (
     "conservative_edge",
     "decision",
     "reason",
+    "status",
+    "set_scores",
+    "policy_phase",
+    "snapshot_observed_at",
+    "live_break_even",
 )
 
 
