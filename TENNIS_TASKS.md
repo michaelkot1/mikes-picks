@@ -9,7 +9,7 @@ This vertical is **parallel to** MLS (`TASKS.md`) — do not check off
 soccer tasks here, and do not implement tennis by mutating soccer
 tables/models.
 
-**Current milestone: T-M3 — Baseline models + walk-forward.**
+**Current milestone: T-M6 — Board / buy indicator *(optional)* (T-M5 done).**
 
 ## T-M0 — Bootstrap
 
@@ -189,18 +189,25 @@ tables/models.
 
 ## T-M5 — Edge & paper signals
 
-- [ ] **T5-1** Edge computation: model P(win) vs fee-adjusted Kalshi
+- [x] **T5-1** Edge computation: model P(win) vs fee-adjusted Kalshi
   mid; persist edge observations. *Verify:* unit tests with synthetic
   quotes.
-- [ ] **T5-2** Paper ledger for tennis (reuse MLS paper patterns;
-  separate rows / `sport` discriminant). *Verify:* replay test on
+  → `src/tennis/signals/edge.py`; tables `tennis_predictions` /
+  `tennis_edge_observations`; `tests/tennis/test_signal_edge.py`.
+- [x] **T5-2** Paper ledger for tennis (reuse MLS paper patterns;
+  separate tennis-prefixed tables). *Verify:* replay test on
   fixture window.
-- [ ] **T5-3** Paper report CLI + go/no-go writeup
+  → `tennis_paper_trades` / `tennis_paper_fills`; replay freeze
+  **2026-07-19 UTC**; `tests/tennis/test_paper_replay.py`.
+- [x] **T5-3** Paper report CLI + go/no-go writeup
   `docs/tennis/m5_go_no_go_recommendation.md`. *Verify:* report runs
   on empty and non-empty ledgers; recommendation is explicit.
-- [ ] **T5-4** **No live orders** in this milestone — assert execute
-  paths remain disabled for tennis. *Verify:* flag default false /
-  dry-run only.
+  → `python -m tennis.signals edges|paper|report`; first paper model
+  **`tennis-elo-career-v1`**; recommendation **NO-GO**.
+- [x] **T5-4** **No live orders** in this milestone — assert execute
+  paths remain disabled for tennis. *Verify:* no execute subcommand;
+  CLI `live_orders: false`.
+  → Ops edges default **today-only** (UTC); `--all-open` opt-in.
 
 ## T-M6 — Board / buy indicator *(optional)*
 

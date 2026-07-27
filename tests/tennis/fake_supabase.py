@@ -113,6 +113,15 @@ class FakeTennisSupabaseClient:
             "tennis_backtest_runs": [],
             "tennis_market_match_mappings": [],
             "tennis_market_snapshots": [],
+            "tennis_predictions": [],
+            "tennis_edge_observations": [],
+            "tennis_paper_trades": [],
+            "tennis_paper_fills": [],
+            # Soccer tables must stay empty — tennis signals must never write them.
+            "predictions": [],
+            "edge_observations": [],
+            "paper_trades": [],
+            "paper_fills": [],
         }
 
     def table(self, name: str) -> FakeTable:
