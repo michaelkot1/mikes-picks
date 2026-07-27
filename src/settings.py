@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     kalshi_api_base_url: str = "https://external-api.kalshi.com/trade-api/v2"
     soccer_api_key: SecretStr | None = None
 
+    # Tennis vertical (T-M0/T-M1) — API-Tennis primary; Matchstat RapidAPI optional fallback.
+    tennis_api_key: SecretStr | None = None
+    matchstat_rapidapi_key: SecretStr | None = None
+    matchstat_rapidapi_host: str | None = None
+
     # M5 signal / paper defaults — conservative placeholders until SPEC.md
     # defines owner go/no-go thresholds, trade size, and meaningful window.
     signal_min_entry_edge: float = Field(
@@ -116,6 +121,9 @@ class Settings(BaseSettings):
             f"kalshi_private_key=SecretStr('**********'), "
             f"kalshi_api_base_url={self.kalshi_api_base_url!r}, "
             f"soccer_api_key={self._secret_repr(self.soccer_api_key)}, "
+            f"tennis_api_key={self._secret_repr(self.tennis_api_key)}, "
+            f"matchstat_rapidapi_key={self._secret_repr(self.matchstat_rapidapi_key)}, "
+            f"matchstat_rapidapi_host={self.matchstat_rapidapi_host!r}, "
             f"signal_min_entry_edge={self.signal_min_entry_edge!r}, "
             f"signal_uncertainty_margin={self.signal_uncertainty_margin!r}, "
             f"signal_exit_edge_floor={self.signal_exit_edge_floor!r}, "

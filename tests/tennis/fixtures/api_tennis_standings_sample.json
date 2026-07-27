@@ -1,0 +1,23 @@
+{
+  "success": 1,
+  "result": [
+    {
+      "place": "1",
+      "player": "Iga Swiatek",
+      "player_key": "1910",
+      "league": "WTA",
+      "movement": "same",
+      "country": "Poland",
+      "points": "8501"
+    },
+    {
+      "place": "2",
+      "player": "Anett Kontaveit",
+      "player_key": "2388",
+      "league": "WTA",
+      "movement": "same",
+      "country": "Estonia",
+      "points": "4476"
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "success": 1,
+  "result": [
+    {
+      "event_key": "143113",
+      "event_date": "2022-06-17",
+      "event_time": "01:05",
+      "event_first_player": "C. Chidekh",
+      "first_player_key": "7102",
+      "event_second_player": "M. Cassone",
+      "second_player_key": "12744",
+      "event_final_result": "2 - 0",
+      "event_game_result": "-",
+      "event_serve": null,
+      "event_winner": "First Player",
+      "event_status": "Finished",
+      "event_type_key": "265",
+      "event_type_type": "Atp Singles",
+      "tournament_name": "ATP Example",
+      "tournament_key": "4195",
+      "tournament_round": "R32",
+      "tournament_season": "2022",
+      "event_live": "0",
+      "scores": [
+        {"score_first": "6", "score_second": "4", "score_set": "1"},
+        {"score_first": "6", "score_second": "2", "score_set": "2"}
+      ]
+    },
+    {
+      "event_key": "200001",
+      "event_date": "2022-06-17",
+      "event_time": "15:00",
+      "event_first_player": "A. Player",
+      "first_player_key": "100",
+      "event_second_player": "B. Player",
+      "second_player_key": "101",
+      "event_final_result": "0 - 1",
+      "event_winner": "Second Player",
+      "event_status": "Retired",
+      "event_type_key": "266",
+      "event_type_type": "Wta Singles",
+      "tournament_name": "WTA Example",
+      "tournament_key": "5000",
+      "tournament_season": "2022",
+      "scores": [
+        {"score_first": "3", "score_second": "6", "score_set": "1"}
+      ]
+    },
+    {
+      "event_key": "999001",
+      "event_date": "2022-06-17",
+      "event_time": "12:00",
+      "event_first_player": "X. Challenger",
+      "first_player_key": "1",
+      "event_second_player": "Y. Challenger",
+      "second_player_key": "2",
+      "event_winner": "First Player",
+      "event_status": "Finished",
+      "event_type_key": "281",
+      "event_type_type": "Challenger Men Singles",
+      "tournament_name": "Challenger Example",
+      "tournament_key": "2646",
+      "tournament_season": "2022",
+      "scores": []
+    }
+  ]
+}

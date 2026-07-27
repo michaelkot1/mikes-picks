@@ -153,11 +153,19 @@ schema via CLI migrations. No ad-hoc dependencies without a task note.
 | **Research history only** | Jeff Sackmann CSVs | CC BY-NC-SA — **not for commercial / production trading** without a separate license. Offline research / method checks only. |
 | **Last resort** | Scraping SofaScore / Flashscore | Owner approval required; not a default path. |
 
+**T1-1 (2026-07-26):** Confirmed in practice — see
+`docs/tennis/m1_provider_decision.md`. Cost/coverage **unchanged** in this
+table: T0-4 smoke succeeded but ATP/WTA historical depth and rate limits
+remain TBD, so live backfill stays gated.
+
 **Injuries:** weak across APIs — prefer retirement / walkover flags on
 results over speculative injury features.
 
 **Weather:** optional later (e.g. OpenWeather by venue) for outdoor
 matches only; not Stage 1.
+
+**Freshness (T1-5):** design in `docs/tennis/m1_freshness_design.md` —
+implementation deferred until live backfill unblocks.
 
 ### 3b. Kalshi tennis markets (verified for planning)
 
@@ -226,12 +234,12 @@ discovery spike skeleton. No bulk ingestion.
 ### T-M1 — Tennis data → Supabase
 
 Migrations for `tennis_*` core tables; provider-abstracted ingestion;
-historical backfill for ATP/WTA singles in scope; freshness design;
+historical backfill for Kalshi-relevant singles in scope; freshness design;
 player alias design for Kalshi name match.
 
 - **Exit criteria:** idempotent upserts; spot-checked scores vs a
-  public source; alias strategy documented; Challenger/ITF inclusion
-  decided by owner (default: Tour-level ATP/WTA first).
+  public source; alias strategy documented; Kalshi coverage scope
+  decided by owner (ingest whatever match types Kalshi lists).
 
 ### T-M2 — Features
 
@@ -310,10 +318,20 @@ separate evidence.
 
 ## 7. Open questions (owner)
 
-1. **API-Tennis trial** — obtain `tennis_api_key` and confirm rate
-   limits / historical depth for ATP+WTA.
-2. **Challenger / ITF inclusion** — Tour-level only for v1, or include
-   Challenger for Elo depth?
+1. **API-Tennis trial** — obtain a **valid** `tennis_api_key` and confirm
+   rate limits / historical depth for Kalshi-relevant singles.
+   *(Key present but `cod=1004` Wrong login credentials — blocks live
+   T1-4 backfill; see `docs/tennis/t0_api_tennis_smoke_notes.md`.)*
+2. **Ingestion scope vs Challenger/ITF (T1-6)** — **Decided 2026-07-26
+   (owner):** Tour-only vs Challenger “doesn't matter” as a product
+   constraint. **Must be able to predict any tennis game on Kalshi
+   today.** Ingestion therefore covers match types that appear on Kalshi
+   tennis markets (`KXATPMATCH` / `KXWTAMATCH`, including qualification),
+   not an artificial Tour-ATP/WTA-only filter that would drop
+   Kalshi-listed events. Practical v1 filters: API-Tennis Atp/Wta
+   Singles **plus Challenger Men Singles** (mapped to `tour` ATP/WTA
+   for schema). ITF/doubles stay out until discovery shows Kalshi
+   markets for them. No scraping.
 3. **Bankroll / risk** — shared MLS+tennis risk pool vs tennis-only
    limits and kill switches?
 4. **AGENTS.md pointer** — optional one-line link to

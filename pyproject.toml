@@ -34,6 +34,7 @@ packages = [
     "src/markets",
     "src/signals",
     "src/backtest",
+    "src/tennis",
 ]
 force-include = { "src/settings.py" = "settings.py", "src/logging_config.py" = "logging_config.py" }
 
