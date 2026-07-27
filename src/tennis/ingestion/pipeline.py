@@ -13,14 +13,14 @@ from tennis.ingestion.repository import TennisMatchRepository
 
 logger = logging.getLogger(__name__)
 
-# Proposed historical window once a valid API-Tennis key is available.
-DEFAULT_BACKFILL_SEASONS = [2024, 2025]
+# LiveTennisAPI history docs: 2026 season onward (feed from late April 2026).
+DEFAULT_BACKFILL_SEASONS = [2026]
 
 LIVE_BACKFILL_BLOCK_REASON = (
-    "Live tennis backfill is blocked: API-Tennis auth/coverage not cleared "
-    "(see docs/tennis/t0_api_tennis_smoke_notes.md — current key returns "
-    "cod=1004 Wrong login credentials). Use --dry-run with an injected "
-    "provider in tests, or pass --allow-live after a valid key smoke passes."
+    "Live tennis backfill is blocked until LiveTennisAPI smoke/coverage clears "
+    "(set LIVETENNIS_API_KEY; see docs/tennis/m1_livetennisapi_notes.md). "
+    "Use --dry-run with an injected provider in tests, or pass --allow-live "
+    "after a valid Basic-plan key smoke passes."
 )
 
 
@@ -76,12 +76,19 @@ def create_supabase_client(settings: Settings) -> Any:
     )
 
 
-def create_api_tennis_provider(settings: Settings) -> TennisHistoryProvider:
-    from tennis.ingestion.providers.api_tennis import ApiTennisProvider
+def create_livetennis_provider(settings: Settings) -> TennisHistoryProvider:
+    from tennis.ingestion.providers.livetennis import LiveTennisProvider
 
-    if settings.tennis_api_key is None:
-        raise ValueError("tennis_api_key is required for live API-Tennis fetches")
-    return ApiTennisProvider(settings.tennis_api_key.get_secret_value())
+    if settings.livetennis_api_key is None:
+        raise ValueError(
+            "livetennis_api_key is required for live LiveTennisAPI fetches "
+            "(env: LIVETENNIS_API_KEY)"
+        )
+    return LiveTennisProvider(settings.livetennis_api_key.get_secret_value())
+
+
+# Backward-compatible alias (deprecated).
+create_api_tennis_provider = create_livetennis_provider
 
 
 def run_ingest(
@@ -187,7 +194,7 @@ def run_backfill_from_settings(
         return settings if settings is not None else load_settings()
 
     resolved_provider = (
-        provider if provider is not None else create_api_tennis_provider(_settings())
+        provider if provider is not None else create_livetennis_provider(_settings())
     )
     if repository is not None:
         resolved_repository = repository

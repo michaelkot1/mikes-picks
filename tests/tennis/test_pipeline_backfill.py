@@ -17,7 +17,7 @@ from fake_supabase import FakeTennisSupabaseClient
 
 
 class FixtureProvider:
-    name = "api_tennis"
+    name = "livetennis"
 
     def __init__(
         self,
@@ -46,38 +46,38 @@ class FixtureProvider:
 
 def _match() -> NormalizedTennisMatch:
     return NormalizedTennisMatch(
-        source_provider="api_tennis",
+        source_provider="livetennis",
         external_id="1",
-        season=2024,
-        scheduled_start_at=datetime(2024, 1, 2, 12, 0, tzinfo=timezone.utc),
+        season=2026,
+        scheduled_start_at=datetime(2026, 5, 2, 12, 0, tzinfo=timezone.utc),
         player_a=NormalizedPlayer(
-            source_provider="api_tennis",
+            source_provider="livetennis",
             external_player_id="a",
             name="A",
             tour="ATP",
         ),
         player_b=NormalizedPlayer(
-            source_provider="api_tennis",
+            source_provider="livetennis",
             external_player_id="b",
             name="B",
             tour="ATP",
         ),
-        status="finished",
+        status="completed",
         tour="ATP",
         winner_side="A",
     )
 
 
 def test_parse_season_spec_and_window() -> None:
-    assert parse_season_spec("2024-2025") == [2024, 2025]
-    assert season_date_window([2024, 2025]) == (date(2024, 1, 1), date(2025, 12, 31))
+    assert parse_season_spec("2026") == [2026]
+    assert season_date_window([2026]) == (date(2026, 1, 1), date(2026, 12, 31))
 
 
 def test_iter_date_chunks() -> None:
-    chunks = iter_date_chunks(date(2024, 1, 1), date(2024, 1, 10), chunk_days=7)
+    chunks = iter_date_chunks(date(2026, 5, 1), date(2026, 5, 10), chunk_days=7)
     assert chunks == [
-        (date(2024, 1, 1), date(2024, 1, 7)),
-        (date(2024, 1, 8), date(2024, 1, 10)),
+        (date(2026, 5, 1), date(2026, 5, 7)),
+        (date(2026, 5, 8), date(2026, 5, 10)),
     ]
 
 
@@ -85,8 +85,8 @@ def test_run_ingest_dry_run_idempotent_counts() -> None:
     provider = FixtureProvider([_match()])
     repo = TennisMatchRepository(FakeTennisSupabaseClient())
     summary = run_ingest(
-        date_start=date(2024, 1, 1),
-        date_stop=date(2024, 1, 7),
+        date_start=date(2026, 5, 1),
+        date_stop=date(2026, 5, 7),
         provider=provider,
         repository=repo,
         dry_run=True,
@@ -98,7 +98,7 @@ def test_run_ingest_dry_run_idempotent_counts() -> None:
 
 def test_live_backfill_blocked_without_allow_live() -> None:
     summary = run_backfill_from_settings(
-        season_spec="2024",
+        season_spec="2026",
         dry_run=False,
         allow_live=False,
         provider=FixtureProvider([_match()]),
@@ -112,7 +112,7 @@ def test_live_backfill_blocked_without_allow_live() -> None:
 def test_allow_live_writes_via_injected_deps() -> None:
     client = FakeTennisSupabaseClient()
     summary = run_backfill_from_settings(
-        season_spec="2024",
+        season_spec="2026",
         dry_run=False,
         allow_live=True,
         provider=FixtureProvider([_match()], once=True),

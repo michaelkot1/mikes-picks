@@ -86,8 +86,8 @@ record for tennis history — models read tennis-prefixed tables, never
 ad-hoc API calls at prediction time.
 
 ```
-API-Tennis (primary) ──▶ src/tennis/ingestion/ ──▶ Supabase (tennis_*)
-   Matchstat RapidAPI (fallback)                          │
+LiveTennisAPI (primary) ──▶ src/tennis/ingestion/ ──▶ Supabase (tennis_*)
+   Matchstat RapidAPI (fallback)                            │
                                                           ▼
                                       src/tennis/features/ ──▶ tennis features / Elo state
                                                           │
@@ -120,7 +120,7 @@ Kalshi API ──▶ src/markets/kalshi.py ────────────�
 
 ### Intended folder layout (created as milestones need them)
 
-- `src/tennis/ingestion/` — API-Tennis → Supabase; provider-abstracted
+- `src/tennis/ingestion/` — LiveTennisAPI → Supabase; provider-abstracted
   so Matchstat RapidAPI can be a fallback.
 - `src/tennis/features/` — leakage-safe pre-match features + Elo state.
 - `src/tennis/models/` — rank baseline, Elo, surface Elo, WElo,
@@ -148,15 +148,17 @@ schema via CLI migrations. No ad-hoc dependencies without a task note.
 
 | Role | Provider | Notes |
 | --- | --- | --- |
-| **Primary** | [API-Tennis](https://api-tennis.com) | Fixtures, set scores, H2H, rankings. Env key e.g. `tennis_api_key` (exact name settled in T-M0 / `.env.example`). |
-| **Fallback** | Matchstat Tennis API (RapidAPI) | Use if API-Tennis coverage/rate limits block a milestone. |
+| **Primary** | [LiveTennisAPI](https://livetennisapi.com) | REST + history (`/history/matches` on Basic+). Env: `LIVETENNIS_API_KEY`. Auth: Bearer / `X-API-Key`. |
+| **Fallback** | Matchstat Tennis API (RapidAPI) | Use if LiveTennisAPI coverage/rate limits block a milestone. |
+| **Deprecated** | API-Tennis | Abandoned after credential failure (`cod=1004`); see archived T0 notes. |
 | **Research history only** | Jeff Sackmann CSVs | CC BY-NC-SA — **not for commercial / production trading** without a separate license. Offline research / method checks only. |
 | **Last resort** | Scraping SofaScore / Flashscore | Owner approval required; not a default path. |
 
-**T1-1 (2026-07-26):** Confirmed in practice — see
-`docs/tennis/m1_provider_decision.md`. Cost/coverage **unchanged** in this
-table: T0-4 smoke succeeded but ATP/WTA historical depth and rate limits
-remain TBD, so live backfill stays gated.
+**T1-1 (2026-07-26, updated):** Primary switched to LiveTennisAPI — see
+`docs/tennis/m1_provider_decision.md` and
+`docs/tennis/m1_livetennisapi_notes.md`. Documented history depth starts
+**2026 season** (late April 2026+). Live backfill stays gated until owner
+adds `LIVETENNIS_API_KEY` and smoke passes.
 
 **Injuries:** weak across APIs — prefer retirement / walkover flags on
 results over speculative injury features.
@@ -195,7 +197,7 @@ Prefer **tennis-prefixed** tables so MLS and tennis never share rows:
 
 - **tennis_players** — canonical player registry; tour (ATP/WTA),
   provider external ids.
-- **tennis_player_aliases** — cross-source name matching (API-Tennis ↔
+- **tennis_player_aliases** — cross-source name matching (LiveTennisAPI ↔
   Kalshi `yes_sub_title` ↔ optional Sackmann research ids).
 - **tennis_matches** — one row per singles fixture: players, scheduled
   start (UTC), tournament, surface, best-of, status, set scores,
@@ -223,8 +225,8 @@ research **T0–T7** naming.
 
 ### T-M0 — Bootstrap
 
-Settings key contract for tennis (`tennis_api_key`, etc.), package
-stubs under `src/tennis/`, API-Tennis trial smoke test, Kalshi tennis
+Settings key contract for tennis (`LIVETENNIS_API_KEY`, etc.), package
+stubs under `src/tennis/`, LiveTennisAPI smoke test, Kalshi tennis
 discovery spike skeleton. No bulk ingestion.
 
 - **Exit criteria:** settings load tennis keys without leaking secrets;
@@ -318,20 +320,21 @@ separate evidence.
 
 ## 7. Open questions (owner)
 
-1. **API-Tennis trial** — obtain a **valid** `tennis_api_key` and confirm
-   rate limits / historical depth for Kalshi-relevant singles.
-   *(Key present but `cod=1004` Wrong login credentials — blocks live
-   T1-4 backfill; see `docs/tennis/t0_api_tennis_smoke_notes.md`.)*
+1. **LiveTennisAPI Basic key** — owner adds `LIVETENNIS_API_KEY` and
+   confirm rate limits / historical depth for Kalshi-relevant singles.
+   *(Provider switched from API-Tennis after `cod=1004`; see
+   `docs/tennis/m1_livetennisapi_notes.md`. Docs claim history from
+   2026 season onward — pre-2026 backfill may need another source.)*
 2. **Ingestion scope vs Challenger/ITF (T1-6)** — **Decided 2026-07-26
    (owner):** Tour-only vs Challenger “doesn't matter” as a product
    constraint. **Must be able to predict any tennis game on Kalshi
    today.** Ingestion therefore covers match types that appear on Kalshi
    tennis markets (`KXATPMATCH` / `KXWTAMATCH`, including qualification),
    not an artificial Tour-ATP/WTA-only filter that would drop
-   Kalshi-listed events. Practical v1 filters: API-Tennis Atp/Wta
-   Singles **plus Challenger Men Singles** (mapped to `tour` ATP/WTA
-   for schema). ITF/doubles stay out until discovery shows Kalshi
-   markets for them. No scraping.
+   Kalshi-listed events. Practical v1 filters: LiveTennisAPI `atp` /
+   `wta` / `challenger` singles (mapped to `tour` ATP/WTA for schema).
+   ITF/doubles stay out until discovery shows Kalshi markets for them.
+   No scraping.
 3. **Bankroll / risk** — shared MLS+tennis risk pool vs tennis-only
    limits and kill switches?
 4. **AGENTS.md pointer** — optional one-line link to

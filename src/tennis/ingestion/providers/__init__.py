@@ -1,1 +1,1 @@
-"""Tennis history provider adapters (API-Tennis primary; Matchstat later)."""
+"""Tennis history provider adapters (LiveTennisAPI primary; Matchstat later)."""

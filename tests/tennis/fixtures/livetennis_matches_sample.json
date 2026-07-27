@@ -1,0 +1,174 @@
+{
+  "data": [
+    {
+      "id": 18042,
+      "tournament": "ATP Washington",
+      "surface": "hard",
+      "indoor": false,
+      "format": "BO3",
+      "round": "R32",
+      "status": "completed",
+      "event_status": null,
+      "is_doubles": false,
+      "scheduled_time": "2026-07-18T14:00:00Z",
+      "players": {
+        "p1": {
+          "id": 101,
+          "name": "C. Alcaraz",
+          "tour": "atp",
+          "country": "ESP",
+          "ranking": 2,
+          "is_doubles_team": false
+        },
+        "p2": {
+          "id": 202,
+          "name": "T. Fritz",
+          "tour": "atp",
+          "country": "USA",
+          "ranking": 12,
+          "is_doubles_team": false
+        }
+      },
+      "score": {
+        "sets": [2, 0],
+        "games": [[6, 4], [6, 2]],
+        "points": [null, null],
+        "server": null,
+        "is_tiebreak": false,
+        "timestamp": "2026-07-18T15:41:07Z"
+      },
+      "winner": 1
+    },
+    {
+      "id": 18043,
+      "tournament": "WTA Palermo",
+      "surface": "clay",
+      "indoor": false,
+      "format": "BO3",
+      "round": "QF",
+      "status": "completed",
+      "event_status": "Retired",
+      "is_doubles": false,
+      "scheduled_time": "2026-07-18T16:00:00Z",
+      "players": {
+        "p1": {
+          "id": 301,
+          "name": "A. Player",
+          "tour": "wta",
+          "country": "USA",
+          "is_doubles_team": false
+        },
+        "p2": {
+          "id": 302,
+          "name": "B. Player",
+          "tour": "wta",
+          "country": "POL",
+          "is_doubles_team": false
+        }
+      },
+      "score": {
+        "sets": [0, 1],
+        "games": [[3, 6]],
+        "points": [null, null],
+        "server": null,
+        "is_tiebreak": false
+      },
+      "winner": 2
+    },
+    {
+      "id": 19001,
+      "tournament": "Challenger Cary",
+      "surface": "hard",
+      "indoor": false,
+      "format": "BO3",
+      "round": "R16",
+      "status": "completed",
+      "event_status": null,
+      "is_doubles": false,
+      "scheduled_time": "2026-07-18T12:00:00Z",
+      "players": {
+        "p1": {
+          "id": 401,
+          "name": "X. Challenger",
+          "tour": "challenger_men",
+          "country": "USA",
+          "is_doubles_team": false
+        },
+        "p2": {
+          "id": 402,
+          "name": "Y. Challenger",
+          "tour": "challenger_men",
+          "country": "FRA",
+          "is_doubles_team": false
+        }
+      },
+      "score": {
+        "sets": [2, 1],
+        "games": [[6, 3], [4, 6], [6, 4]],
+        "points": [null, null],
+        "server": null,
+        "is_tiebreak": false
+      },
+      "winner": 1
+    },
+    {
+      "id": 20001,
+      "tournament": "ITF Example",
+      "surface": "clay",
+      "indoor": false,
+      "format": "BO3",
+      "status": "completed",
+      "is_doubles": false,
+      "scheduled_time": "2026-07-18T10:00:00Z",
+      "players": {
+        "p1": {
+          "id": 501,
+          "name": "I. Tee",
+          "tour": "itf_men",
+          "is_doubles_team": false
+        },
+        "p2": {
+          "id": 502,
+          "name": "F. Eff",
+          "tour": "itf_men",
+          "is_doubles_team": false
+        }
+      },
+      "score": {
+        "sets": [2, 0],
+        "games": [[6, 1], [6, 2]],
+        "points": [null, null],
+        "server": null,
+        "is_tiebreak": false
+      },
+      "winner": 1
+    },
+    {
+      "id": 21001,
+      "tournament": "ATP Doubles Cup",
+      "surface": "hard",
+      "indoor": false,
+      "format": "BO3",
+      "status": "completed",
+      "is_doubles": true,
+      "scheduled_time": "2026-07-18T11:00:00Z",
+      "players": {
+        "p1": {
+          "id": 601,
+          "name": "Team A",
+          "tour": "ATP",
+          "is_doubles_team": true
+        },
+        "p2": {
+          "id": 602,
+          "name": "Team B",
+          "tour": "ATP",
+          "is_doubles_team": true
+        }
+      },
+      "score": null,
+      "winner": 1
+    }
+  ],
+  "meta": {"limit": 50, "offset": 0, "count": 5}
+}

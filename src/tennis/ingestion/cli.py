@@ -15,7 +15,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="python -m tennis.ingestion.cli",
         description=(
             "Backfill Kalshi-relevant tennis singles (ATP/WTA + Challenger) "
-            "from API-Tennis into Supabase. "
+            "from LiveTennisAPI into Supabase. "
             "Live writes stay blocked until coverage sign-off."
         ),
     )

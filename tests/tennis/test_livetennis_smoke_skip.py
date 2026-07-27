@@ -1,13 +1,13 @@
-"""API-Tennis smoke skips cleanly without tennis_api_key (T0-4)."""
+"""LiveTennisAPI smoke skips cleanly without LIVETENNIS_API_KEY."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from tennis.ingestion.smoke_api_tennis import main
+from tennis.ingestion.smoke_livetennis import main
 
 
-def test_smoke_skips_without_tennis_key(
+def test_smoke_skips_without_livetennis_key(
     tmp_path: Path, monkeypatch: object
 ) -> None:
     env_file = tmp_path / "smoke.env"
@@ -25,7 +25,6 @@ def test_smoke_skips_without_tennis_key(
     )
     notes = tmp_path / "notes.md"
     monkeypatch.chdir(tmp_path)
-    # Point load_settings at the temp env via Settings default is .env — write .env.
     (tmp_path / ".env").write_text(env_file.read_text(encoding="utf-8"), encoding="utf-8")
 
     code = main(["--notes", str(notes)])

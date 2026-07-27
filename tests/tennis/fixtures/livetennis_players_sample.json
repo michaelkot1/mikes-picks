@@ -1,0 +1,32 @@
+{
+  "data": [
+    {
+      "id": 1910,
+      "name": "I. Swiatek",
+      "tour": "wta",
+      "country": "Poland",
+      "ranking": 1,
+      "ranking_points": 8501,
+      "is_doubles_team": false
+    },
+    {
+      "id": 1001,
+      "name": "C. Alcaraz",
+      "tour": "atp",
+      "country": "ESP",
+      "ranking": 2,
+      "ranking_points": 7200,
+      "is_doubles_team": false
+    },
+    {
+      "id": 2002,
+      "name": "Challenger Guy",
+      "tour": "challenger_men",
+      "country": "USA",
+      "ranking": 150,
+      "ranking_points": 400,
+      "is_doubles_team": false
+    }
+  ],
+  "meta": {"limit": 50, "offset": 0, "count": 3}
+}

@@ -11,7 +11,7 @@ markets can attach to historical fixtures without guessing:
 
 | Source | Field / shape | Example |
 | --- | --- | --- |
-| API-Tennis | Player display name + provider `player_key` | `"Marcos Giron"`, key `12345` |
+| LiveTennisAPI | Player display name + provider `id` | `"Marcos Giron"`, id `12345` |
 | Kalshi | `yes_sub_title` (preferred), related subtitle fields | `"Giron"` |
 | Kalshi ticker crumbs | Event stem abbreviations | `…GIRHEW` in `KXATPMATCH-26JUL27GIRHEW` |
 | Optional research | Sackmann player id / name (offline only) | license-constrained |
@@ -28,7 +28,7 @@ from ticker crumbs alone.
 | --- | --- |
 | `id` | UUID PK |
 | `player_id` | FK → `tennis_players` |
-| `source_provider` | e.g. API-Tennis / Kalshi |
+| `source_provider` | e.g. livetennis / Kalshi |
 | `external_player_id` | Provider-stable id |
 | `name` | Raw / display alias string |
 | `created_at` | UTC timestamp |
@@ -76,7 +76,7 @@ Live `docs/tennis/m4_market_discovery.json` samples show:
 
 ## Open questions
 
-1. Does API-Tennis expose a stable numeric `player_key` on fixtures and H2H
+1. Does LiveTennisAPI expose a stable numeric player `id` on matches/history
    that we can store as the primary external id?
 2. Are there Kalshi tennis markets where `yes_sub_title` is surname-only or
    empty? (Live T0-5 samples were full names; keep watching on refresh.)

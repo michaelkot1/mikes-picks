@@ -14,10 +14,10 @@ tables/models.
 ## T-M0 — Bootstrap
 
 - [x] **T0-1** Settle tennis `.env` key-naming contract and document in
-  `.env.example` (redacted): at least `tennis_api_key` for API-Tennis;
-  note Matchstat RapidAPI fallback keys as future optional. Coordinate
-  with owner’s real `.env`. *Verify:* names match what settings will
-  read; no secrets committed.
+  `.env.example` (redacted): `LIVETENNIS_API_KEY` for LiveTennisAPI
+  (primary; replaced API-Tennis); note Matchstat RapidAPI fallback keys
+  as future optional. Coordinate with owner’s real `.env`. *Verify:*
+  names match what settings will read; no secrets committed.
 - [x] **T0-2** Extend typed settings (`pydantic-settings`) for tennis
   API credentials with the same secret-redaction rules as Kalshi /
   Supabase. *Verify:* unit test loads from a temp env file; secrets
@@ -26,12 +26,12 @@ tables/models.
   §3 (`ingestion`, `features`, `models`, `markets`, `signals`,
   `backtest`) plus mirrored `tests/tennis/`. *Verify:* imports cleanly
   under `uv run`.
-- [x] **T0-4** API-Tennis **trial smoke test** (manual or scripted,
-  gated on key presence): hit a cheap fixtures/rankings endpoint;
-  record coverage notes (ATP/WTA depth, rate limits) in
-  `docs/tennis/` without logging the key. *Gate: no bulk ingestion
-  before this passes.* *Verify:* smoke exits 0 with key; skips cleanly
-  without key.
+- [x] **T0-4** Provider **trial smoke test** (manual or scripted,
+  gated on key presence): originally API-Tennis; **switched to
+  LiveTennisAPI** (`smoke_livetennis`) after API-Tennis auth failure.
+  Notes in `docs/tennis/m1_livetennisapi_notes.md`. *Gate: no bulk
+  ingestion before live smoke passes.* *Verify:* smoke exits 0 with
+  key; skips cleanly without key.
 - [x] **T0-5** Kalshi tennis **discovery spike**: list open markets for
   `KXATPMATCH` and `KXWTAMATCH` via existing `KalshiClient` pagination;
   write artifact `docs/tennis/m4_market_discovery.json` (or dated
@@ -39,7 +39,7 @@ tables/models.
   examples. *Verify:* artifact committed with redacted/no secrets;
   documents event pattern like `KXATPMATCH-26JUL27GIRHEW`.
 - [x] **T0-6** Player alias / name-match **design note** (no full
-  implementation yet): how API-Tennis names, Kalshi `yes_sub_title`,
+  implementation yet): how provider names, Kalshi `yes_sub_title`,
   and abbreviations will reconcile; ambiguity policy (flag, don’t
   guess). Record in `docs/tennis/` or a short section pointer in
   `TENNIS_PLAN.md`. *Verify:* design reviewed; open questions listed.
@@ -48,11 +48,12 @@ tables/models.
 
 ## T-M1 — Tennis data → Supabase
 
-- [x] **T1-1** Confirm provider decision in practice (API-Tennis primary;
-  Matchstat RapidAPI fallback criteria). Update `TENNIS_PLAN.md` §3a
-  if trial findings change cost/coverage. *Verify:* decision note dated.
-  → `docs/tennis/m1_provider_decision.md` (2026-07-26); live auth
-  currently fails (`cod=1004`) — §3a depth figures still unknown.
+- [x] **T1-1** Confirm provider decision in practice. Update
+  `TENNIS_PLAN.md` §3a if trial findings change cost/coverage.
+  *Verify:* decision note dated.
+  → `docs/tennis/m1_provider_decision.md` (2026-07-26 **updated**):
+  **LiveTennisAPI primary** after API-Tennis `cod=1004`; Matchstat
+  remains optional fallback. Live smoke pending `LIVETENNIS_API_KEY`.
 - [x] **T1-2** Supabase migration(s) for core tennis tables:
   `tennis_players`, `tennis_player_aliases`, `tennis_matches`,
   `tennis_rankings` (RLS / server-only grants consistent with MLS
@@ -64,18 +65,18 @@ tables/models.
   migration `create_tennis_core_tables` applied; RLS on; `service_role`
   insert OK; `anon` select denied.
 - [x] **T1-3** Provider-abstracted ingestion interface under
-  `src/tennis/ingestion/` (fetch → normalize → upsert) with API-Tennis
-  as first implementation. *Verify:* fixture-based unit tests; no live
-  API in CI.
+  `src/tennis/ingestion/` (fetch → normalize → upsert) with
+  LiveTennisAPI as primary implementation. *Verify:* fixture-based
+  unit tests; no live API in CI.
 - [x] **T1-4** Historical backfill for in-scope Kalshi-relevant singles
   (season range from T0-4 findings). *Verify:* dry-run + idempotent
   re-run; spot-check scores vs a public source; write
   `docs/tennis/m1_backfill_validation.md`.
-  → **Closed blocked (2026-07-26):** coverage notes filled; fixture
-  dry-run + idempotent upsert tests pass; live `--allow-live` backfill
-  and public spot-check **not possible** — API-Tennis rejects
-  `tennis_api_key` (`cod=1004` Wrong login credentials). Spot-checks
-  not faked. Re-open live validation when key is valid.
+  → **Re-blocked on provider switch (2026-07-26):** fixture dry-run +
+  idempotent upsert tests pass against LiveTennisAPI fixtures. Live
+  `--allow-live` backfill + public spot-check pending owner
+  `LIVETENNIS_API_KEY` (Basic plan). Prior API-Tennis key failure
+  archived in `docs/tennis/t0_api_tennis_smoke_notes.md`.
 - [x] **T1-5** Freshness job design (cadence, re-fetch window,
   observability) — implement or defer explicitly. *Verify:* design in
   `TENNIS_PLAN.md` or `docs/tennis/`.
@@ -203,11 +204,12 @@ tables/models.
 
 ## Open / blocked
 
-- **Valid API-Tennis key required** — current `.env` key returns
-  `cod=1004` Wrong login credentials; blocks live T1-4 re-validation
-  and full T-M1 exit (spot-check vs public source). Notes:
-  `docs/tennis/t0_api_tennis_smoke_notes.md`,
-  `docs/tennis/m1_backfill_validation.md`.
+- **`LIVETENNIS_API_KEY` required** — owner adds Basic-plan key to
+  `.env` (never commit). API-Tennis abandoned after `cod=1004`. Blocks
+  live T1-4 re-validation and full T-M1 exit (spot-check vs public
+  source). Notes: `docs/tennis/m1_livetennisapi_notes.md`,
+  `docs/tennis/m1_backfill_validation.md`. Documented history starts
+  2026 season — pre-2026 depth is an endpoint/plan gap.
 - T-M1 branch base: `cursor/t1-tennis-data-supabase` is rooted on
   `cursor/m7-3-4-5-risk-live-ops` (MLS tip with `supabase/migrations/`),
   then tennis docs + T0/T1 work — tennis tip alone lacked migrations.

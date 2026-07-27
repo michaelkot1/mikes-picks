@@ -1,4 +1,8 @@
-"""API-Tennis provider: fetch fixtures/standings and normalize for Supabase."""
+"""Deprecated API-Tennis provider (optional legacy).
+
+Primary provider is LiveTennisAPI — see ``providers.livetennis``.
+Kept for fixture/normalize reference only; not used by the default pipeline.
+"""
 
 from __future__ import annotations
 

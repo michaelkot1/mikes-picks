@@ -195,7 +195,14 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Wrote {args.out} mode={artifact['mode']}")
     # Confirm no obvious secret leakage in the serialized artifact.
     text = args.out.read_text(encoding="utf-8")
-    for needle in ("BEGIN RSA", "PRIVATE KEY", "kalshi_api_key=", "tennis_api_key="):
+    for needle in (
+        "BEGIN RSA",
+        "PRIVATE KEY",
+        "kalshi_api_key=",
+        "tennis_api_key=",
+        "LIVETENNIS_API_KEY=",
+        "livetennis_api_key=",
+    ):
         if needle in text:
             print(f"ERROR: possible secret material in artifact ({needle})", file=sys.stderr)
             return 1

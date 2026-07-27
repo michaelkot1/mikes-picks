@@ -74,7 +74,7 @@ and say so explicitly.
 
 | Priority | Source | Use |
 | --- | --- | --- |
-| Primary | API-Tennis (`tennis_api_key`) | Fixtures, set scores, H2H, rankings |
+| Primary | LiveTennisAPI (`LIVETENNIS_API_KEY`) | Matches, scores, history (Basic+), players |
 | Fallback | Matchstat Tennis API (RapidAPI) | If primary blocks a milestone |
 | Research hist | Jeff Sackmann CSVs | Offline only; license-constrained |
 | Markets | Kalshi `KXATPMATCH` / `KXWTAMATCH` | Discovery, snapshots, edge |
