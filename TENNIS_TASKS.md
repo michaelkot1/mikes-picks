@@ -158,23 +158,34 @@ tables/models.
 
 ## T-M4 — Kalshi tennis discovery / map / snapshot
 
-- [ ] **T4-1** Tennis discovery CLI/module wrapping `KalshiClient`
+- [x] **T4-1** Tennis discovery CLI/module wrapping `KalshiClient`
   (`KXATPMATCH`, `KXWTAMATCH`); refresh
   `docs/tennis/m4_market_discovery.json`. *Verify:* pagination stable;
   group-by-event documented.
-- [ ] **T4-2** Snapshot persistence for tennis markets (tennis-prefixed
+  → `src/tennis/markets/discovery.py` + `python -m tennis.markets discover`;
+  artifact documents group-by-event; map/snapshot default today-only.
+- [x] **T4-2** Snapshot persistence for tennis markets (tennis-prefixed
   or sport-discriminated shared table — decide and migrate). *Verify:*
   idempotent snapshot tests with fixtures.
-- [ ] **T4-3** Market ↔ `tennis_matches` mapping using
+  → Decision: tennis-prefixed `tennis_market_*` tables
+  (`20260727043753_create_tennis_market_tables.sql`);
+  `TennisMarketRepository.append_live_snapshots` idempotent.
+- [x] **T4-3** Market ↔ `tennis_matches` mapping using
   `tennis_player_aliases` + Kalshi `yes_sub_title`; ambiguous →
   unmapped. *Verify:* fixture cases for clear match, ambiguous, and
   missing alias.
-- [ ] **T4-4** Fee-aware market-implied probability helper for binary
+  → `src/tennis/markets/mapping.py`; fixtures in
+  `tests/tennis/test_market_mapping.py`.
+- [x] **T4-4** Fee-aware market-implied probability helper for binary
   tennis contracts (confirm against `TENNISMATCH.pdf` notes).
   *Verify:* unit tests for mid / break-even math.
-- [ ] **T4-5** Defer props/futures: document secondary series (if any)
+  → Reuses `markets.implied` 7%; `binary_implied_player_a_wins`;
+  fee PDF gap noted in `docs/tennis/m4_fee_implied.md`.
+- [x] **T4-5** Defer props/futures: document secondary series (if any)
   as out-of-scope for v1 mapping. *Verify:* discovery classifier marks
   them non-primary.
+  → `docs/tennis/m4_secondary_series.md`;
+  `classify_tennis_contract` → `is_primary=False`.
 
 ## T-M5 — Edge & paper signals
 

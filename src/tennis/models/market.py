@@ -11,12 +11,12 @@ from tennis.models.base import validate_probability
 class MarketImpliedModel:
     """Fee-adjusted Kalshi mid → P(player A wins).
 
-    Construct with a ``match_id → p_a`` map from pre-start snapshots. Without
-    snapshots (pre-T-M4) every prediction returns ``None`` so the harness
-    skips cleanly.
+    Construct with a ``match_id → p_a`` map from pre-start snapshots via
+    ``tennis.markets.implied.binary_implied_player_a_wins``. Without
+    snapshots every prediction returns ``None`` so the harness skips cleanly.
     """
 
-    skip_reason = "no Kalshi tennis snapshot for match (T-M4 pending)"
+    skip_reason = "no Kalshi tennis snapshot for match"
 
     def __init__(
         self,
