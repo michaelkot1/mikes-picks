@@ -1,11 +1,14 @@
-"""Tennis signals CLI: board, edges (today-only), paper, report — no live execute.
+"""Tennis signals CLI: board, edges, paper, report, gated execute.
 
 Board (T6-2) fits the best calibrated model on finished history, scores
 today's scheduled mapped matches, and renders a BUY/PASS decision table.
-Ops edges path defaults to **UTC today** mapped markets/matches (same
-discipline as ``tennis.markets map-active`` / ``snapshot-today``). Pass
-``--all-open`` only for deliberate historical scoring. Paper replay may use
-a fixture window independent of today-only.
+Ops edges / execute paths default to **exact UTC today** mapped
+markets/matches (aligned with slate ingest). ``load_matches(today_only=True)``
+still uses a today∪today+1 window for map/board discovery; execute applies
+an additional exact-UTC-today filter. Pass ``--all-open`` only for deliberate
+historical scoring. Paper replay may use a fixture window independent of
+today-only. Live POSTs require ``tennis_live_orders=true`` (default false;
+independent of MLS ``live_orders``).
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -30,6 +33,10 @@ from tennis.signals.edge import (
     latest_prekickoff_snapshot,
 )
 from tennis.signals.entry import EntryPolicy
+from tennis.signals.execute import (
+    order_request_from_entry_signal,
+    submit_orders,
+)
 from tennis.signals.paper import PaperConfig, PaperSimulator
 from tennis.signals.models import Prediction
 from tennis.signals.predict import (
@@ -46,7 +53,8 @@ from tennis.signals.report import (
 )
 from tennis.signals.repository import TennisSignalRepository
 
-# Live order placement is intentionally absent from this CLI (T5-4 / T6-2).
+# Module-level default for non-execute payloads. Live gate is
+# Settings.tennis_live_orders (default false) — never MLS live_orders.
 LIVE_ORDERS_ENABLED = False
 
 
@@ -54,8 +62,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m tennis.signals",
         description=(
-            "Tennis edge computation, paper trading, and paper report. "
-            "No execute / live-order subcommand (T5-4)."
+            "Tennis edge computation, paper trading, board, and gated execute "
+            "(dry-run unless tennis_live_orders=true)."
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -148,6 +156,30 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="optional filter; empty ledger still returns a valid report",
     )
+
+    execute = sub.add_parser(
+        "execute",
+        help=(
+            "map today's BUY EntryPolicy signals → Kalshi order requests "
+            "(dry-run unless tennis_live_orders=true)"
+        ),
+    )
+    execute.add_argument(
+        "--model-version",
+        default=DEFAULT_PAPER_MODEL_VERSION,
+        help=f"prediction model_version (default: {DEFAULT_PAPER_MODEL_VERSION})",
+    )
+    execute.add_argument(
+        "--all-open",
+        action="store_true",
+        help="include all mapped matches (default: exact UTC today only)",
+    )
+    execute.add_argument(
+        "--today",
+        type=str,
+        default=None,
+        help="freeze UTC today as YYYY-MM-DD (tests / replay)",
+    )
     return parser
 
 
@@ -156,6 +188,7 @@ def main(
     *,
     client: Any = None,
     settings: Settings | None = None,
+    kalshi_client: Any = None,
 ) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -169,7 +202,9 @@ def main(
             )
         else:
             settings = settings or _settings_or_defaults()
-        result = _dispatch(args, settings, client)
+        result = _dispatch(
+            args, settings, client, kalshi_client=kalshi_client
+        )
     except Exception as exc:  # noqa: BLE001 - CLI boundary; never echo secrets
         print(
             f"tennis.signals {args.command} failed ({type(exc).__name__})",
@@ -199,7 +234,11 @@ def _settings_or_defaults() -> Settings:
 
 
 def _dispatch(
-    args: argparse.Namespace, settings: Settings, client: Any
+    args: argparse.Namespace,
+    settings: Settings,
+    client: Any,
+    *,
+    kalshi_client: Any = None,
 ) -> dict[str, Any]:
     if args.command == "board":
         return _run_board(args, settings, client)
@@ -209,6 +248,10 @@ def _dispatch(
         return _run_paper(args, settings, client)
     if args.command == "report":
         return _run_report(args, client)
+    if args.command == "execute":
+        return _run_execute(
+            args, settings, client, kalshi_client=kalshi_client
+        )
     raise ValueError(f"unknown command {args.command}")
 
 
@@ -345,6 +388,7 @@ def _run_board(
         "scheduled_scored": len(predictions),
         "entry_policy": policy.to_payload(),
         "live_orders": LIVE_ORDERS_ENABLED,
+        "tennis_live_orders": bool(settings.tennis_live_orders),
         "persisted": bool(args.persist),
         "note": "BUY is an EntryPolicy indicator only — not a trade command.",
         "board": [row.to_dict() for row in board_rows],
@@ -497,6 +541,123 @@ def _parse_dt_safe(value: object) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def _run_execute(
+    args: argparse.Namespace,
+    settings: Settings,
+    client: Any,
+    *,
+    kalshi_client: Any = None,
+) -> dict[str, Any]:
+    """BUY signals on exact-UTC-today mapped matches → order requests.
+
+    Default ``today_only`` is exact UTC calendar day (stricter than
+    ``load_matches(today_only=True)`` which uses today∪today+1). Live POST
+    only when ``settings.tennis_live_orders`` is True — never MLS
+    ``live_orders``.
+    """
+    today_only = not bool(args.all_open)
+    today = _parse_today(args.today) if args.today else datetime.now(timezone.utc).date()
+    market_repo = TennisMarketRepository(client)
+    signal_repo = TennisSignalRepository(client)
+
+    predictions = [
+        prediction_from_row(row)
+        for row in signal_repo.load_predictions(model_version=args.model_version)
+    ]
+    tennis_live = bool(settings.tennis_live_orders)
+    if not predictions:
+        return {
+            "status": "empty",
+            "command": "execute",
+            "reason": "no predictions for model_version",
+            "model_version": args.model_version,
+            "today": str(today),
+            "today_only": today_only,
+            "today_rule": "exact_utc_today" if today_only else "all_open",
+            "tennis_live_orders": tennis_live,
+            "live_orders": False,
+            "mode": "dry_run" if not tennis_live else "live",
+            "orders": [],
+            "submitted": 0,
+            "buy_signals": 0,
+        }
+
+    mappings = [
+        _mapping_from_row(row)
+        for row in market_repo.load_mappings()
+        if row.get("mapping_status") == "mapped"
+    ]
+    if today_only:
+        # Repository today_only = today∪today+1; execute keeps exact UTC today.
+        window = market_repo.load_matches(today=today, today_only=True)
+        match_ids = {
+            m.id
+            for m in window
+            if m.scheduled_start_at.astimezone(timezone.utc).date() == today
+        }
+        mappings = [m for m in mappings if m.match_id in match_ids]
+        predictions = [p for p in predictions if p.match_id in match_ids]
+
+    policy = EntryPolicy.from_settings(settings)
+    count = int(settings.risk_max_contracts)
+    order_requests = []
+    for prediction in sorted(predictions, key=lambda p: (p.kickoff_at, p.match_id)):
+        match_mappings = [
+            m for m in mappings if m.match_id == prediction.match_id
+        ]
+        for mapping in sorted(
+            match_mappings, key=lambda m: m.contract_outcome or ""
+        ):
+            snaps = market_repo.load_snapshots_for_ticker(mapping.market_ticker)
+            snapshot = latest_prekickoff_snapshot(
+                snaps, kickoff_at=prediction.kickoff_at
+            )
+            if snapshot is None:
+                continue
+            uncertainty = float(settings.signal_uncertainty_margin)
+            try:
+                edge = compute_board_edge(
+                    prediction=prediction,
+                    mapping=mapping,
+                    snapshot=snapshot,
+                    uncertainty=uncertainty,
+                )
+            except EdgeComputationError:
+                continue
+            signal = policy.evaluate(edge)
+            request = order_request_from_entry_signal(signal, count=count)
+            if request is not None:
+                order_requests.append(request)
+
+    if tennis_live and kalshi_client is None:
+        from markets.kalshi import KalshiClient
+
+        kalshi_client = KalshiClient(
+            api_key_id=settings.kalshi_api_key.get_secret_value(),
+            private_key_pem=settings.kalshi_private_key.get_secret_value(),
+            base_url=settings.kalshi_api_base_url,
+        )
+
+    result = submit_orders(
+        order_requests,
+        settings=settings,
+        kalshi_client=kalshi_client,
+    )
+    return {
+        "command": "execute",
+        "model_version": args.model_version,
+        "today": str(today),
+        "today_only": today_only,
+        "today_rule": "exact_utc_today" if today_only else "all_open",
+        "buy_signals": len(order_requests),
+        "entry_policy": policy.to_payload(),
+        "risk_max_contracts": count,
+        "tennis_live_orders": tennis_live,
+        "live_orders": False,
+        **result,
+    }
+
+
 def _run_edges(
     args: argparse.Namespace, settings: Settings, client: Any
 ) -> dict[str, Any]:
@@ -567,6 +728,7 @@ def _run_edges(
         "skipped": skipped,
         "persisted": bool(args.persist),
         "live_orders": LIVE_ORDERS_ENABLED,
+        "tennis_live_orders": bool(settings.tennis_live_orders),
         "tables": ["tennis_edge_observations"] if args.persist else [],
     }
 
@@ -655,6 +817,7 @@ def _run_paper(
         "edges": len(result.edges),
         "persisted": bool(args.persist),
         "live_orders": LIVE_ORDERS_ENABLED,
+        "tennis_live_orders": bool(settings.tennis_live_orders),
         "tables": (
             [
                 "tennis_paper_trades",

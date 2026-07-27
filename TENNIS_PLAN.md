@@ -337,11 +337,26 @@ separate evidence.
    No scraping.
 3. **Bankroll / risk** — shared MLS+tennis risk pool vs tennis-only
    limits and kill switches?
+   - **Decision (provisional, 2026-07-27 — T7-1):** tennis-separate
+     enable/risk until owner confirms. Implementation uses
+     `tennis_live_orders` (default `false`), independent of MLS
+     `live_orders`. Shared infra guards (`risk_kill_switch`,
+     `risk_max_contracts`, `risk_max_notional_dollars`) are reused for
+     the live path; concurrent-position / daily-loss remain open (same
+     as MLS `submit_orders`). Owner still needs to confirm shared vs
+     tennis-only **bankroll pool** before any live flip.
 4. **AGENTS.md pointer** — optional one-line link to
    `TENNIS_PLAN.md` / `agents/tennis_agent.md` (requires owner
    sign-off to edit `AGENTS.md`).
 5. **Sackmann** — confirm research-only use; no prod trading features
    derived solely from NC-SA data without license.
+
+### Decisions (recorded)
+
+| Date | Topic | Choice | Status |
+| --- | --- | --- | --- |
+| 2026-07-26 | Ingestion scope vs Challenger/ITF | Cover Kalshi-listed match types (incl. qualification / challenger singles as needed) | Owner decided |
+| 2026-07-27 | Tennis live enable / bankroll | Tennis-separate `tennis_live_orders=false` default; do not share MLS `live_orders` flip | Provisional until owner confirms bankroll pool |
 
 ## 8. Evidence base
 

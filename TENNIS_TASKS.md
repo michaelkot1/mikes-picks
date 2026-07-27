@@ -9,7 +9,7 @@ This vertical is **parallel to** MLS (`TASKS.md`) — do not check off
 soccer tasks here, and do not implement tennis by mutating soccer
 tables/models.
 
-**Current milestone: T-M7 — Gated live execution (T-M6 done).**
+**Current milestone: T-M7.5 — Set-loss / live second stage research (T-M7 dry-run done; live off).**
 
 ## T-M0 — Bootstrap
 
@@ -238,18 +238,28 @@ tables/models.
 
 ## T-M7 — Gated live execution
 
-- [ ] **T7-1** Owner decision: shared vs tennis-only bankroll / risk
+- [x] **T7-1** Owner decision: shared vs tennis-only bankroll / risk
   limits. Record in `TENNIS_PLAN.md` Open Questions → Decisions.
-- [ ] **T7-2** Wire tennis into risk guards / kill switches (reuse MLS
+  → Provisional: tennis-separate `tennis_live_orders` (default false);
+  owner still must confirm bankroll pool before live.
+- [x] **T7-2** Wire tennis into risk guards / kill switches (reuse MLS
   patterns; separate enable flag e.g. `tennis_live_orders=false`).
   *Verify:* unit tests for limit breaches.
-- [ ] **T7-3** Dry-run execute path against Kalshi tennis tickers.
+  → `src/tennis/signals/execute.py`; settings + `.env.example`;
+  kill / max contracts / max notional mirrored from MLS `submit_orders`.
+- [x] **T7-3** Dry-run execute path against Kalshi tennis tickers.
   *Verify:* no real orders; ledger/audit shape reviewed.
-- [ ] **T7-4** Ops notes for enable/disable, key rotation, kill
+  → `python -m tennis.signals execute` (exact UTC today default;
+  `--all-open` opt-in). Dry-run never calls `create_order`.
+- [x] **T7-4** Ops notes for enable/disable, key rotation, kill
   (`docs/tennis/` or pointer to shared ops runbook section).
   *Verify:* checklist exists before any live flag flip.
-- [ ] **T7-5** Live enable only after paper gates + explicit owner
+  → `docs/tennis/m7_ops_checklist.md` (points at M5 NO-GO).
+- [x] **T7-5** Live enable only after paper gates + explicit owner
   sign-off. *Verify:* written approval recorded; default remains off.
+  → Default remains `tennis_live_orders=false`; live flip blocked on
+  owner sign-off + paper gate clear (documented in ops checklist).
+  **Not enabled.**
 
 ## T-M7.5 — Set-loss / live second stage *(research)*
 

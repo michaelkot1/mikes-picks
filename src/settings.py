@@ -84,7 +84,15 @@ class Settings(BaseSettings):
     # Not owner-signed policy; full limit enforcement is M7-3.
     live_orders: bool = Field(
         default=False,
-        description="When false (default), execute CLI dry-runs only — never POST orders",
+        description="When false (default), MLS execute CLI dry-runs only — never POST orders",
+    )
+    # T-M7 tennis enable — independent of MLS live_orders (TENNIS_PLAN.md §7).
+    tennis_live_orders: bool = Field(
+        default=False,
+        description=(
+            "When false (default), tennis execute dry-runs only — never POST. "
+            "Independent of MLS live_orders; flip only after paper gates + owner sign-off"
+        ),
     )
     risk_max_contracts: int = Field(
         default=1,
@@ -141,6 +149,7 @@ class Settings(BaseSettings):
             f"{self.signal_entry_max_hours_to_kickoff!r}, "
             f"signal_exit_force_hold={self.signal_exit_force_hold!r}, "
             f"live_orders={self.live_orders!r}, "
+            f"tennis_live_orders={self.tennis_live_orders!r}, "
             f"risk_max_contracts={self.risk_max_contracts!r}, "
             f"risk_max_notional_dollars={self.risk_max_notional_dollars!r}, "
             f"risk_max_concurrent_positions={self.risk_max_concurrent_positions!r}, "

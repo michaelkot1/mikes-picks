@@ -141,6 +141,7 @@ def test_m7_risk_and_live_orders_defaults(env_file: Path) -> None:
     settings = load_settings(_env_file=env_file)
 
     assert settings.live_orders is False
+    assert settings.tennis_live_orders is False
     assert settings.risk_max_contracts == 1
     assert settings.risk_max_notional_dollars == 10.0
     assert settings.risk_max_concurrent_positions == 1
@@ -156,6 +157,7 @@ def test_m7_risk_keys_load_from_env(tmp_path: Path) -> None:
             "\n".join(
                 [
                     "live_orders=true",
+                    "tennis_live_orders=true",
                     "risk_max_contracts=3",
                     "risk_max_notional_dollars=50.5",
                     "risk_max_concurrent_positions=2",
@@ -169,6 +171,7 @@ def test_m7_risk_keys_load_from_env(tmp_path: Path) -> None:
     settings = load_settings(_env_file=env_file)
 
     assert settings.live_orders is True
+    assert settings.tennis_live_orders is True
     assert settings.risk_max_contracts == 3
     assert settings.risk_max_notional_dollars == 50.5
     assert settings.risk_max_concurrent_positions == 2
@@ -177,3 +180,4 @@ def test_m7_risk_keys_load_from_env(tmp_path: Path) -> None:
     rendered = repr(settings)
     assert FAKE_KALSHI_API_KEY not in rendered
     assert "live_orders=True" in rendered
+    assert "tennis_live_orders=True" in rendered

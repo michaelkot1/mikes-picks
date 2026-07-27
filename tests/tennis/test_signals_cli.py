@@ -1,4 +1,4 @@
-"""T5-3/T5-4/T6 CLI smoke: report, board, edges, today-only, no execute."""
+"""T5-3/T5-4/T6/T7 CLI smoke: report, board, edges, execute dry-run, today-only."""
 
 from __future__ import annotations
 
@@ -18,26 +18,33 @@ KICKOFF = datetime(2026, 7, 19, 19, 30, tzinfo=UTC)
 T0 = datetime(2026, 7, 19, 12, 0, tzinfo=UTC)
 
 
-def _settings() -> Settings:
-    return Settings(
+def _settings(**overrides) -> Settings:
+    base = dict(
         supabase_url="https://example.supabase.co",
         supabase_secret_key="test-secret",
         kalshi_api_key="test-key",
         kalshi_private_key="test-private",
+        tennis_live_orders=False,
+        live_orders=False,
     )
+    base.update(overrides)
+    return Settings(**base)
 
 
-def test_no_execute_subcommand_and_live_disabled() -> None:
+def test_execute_subcommand_exists_live_disabled_by_default() -> None:
     parser = build_parser()
     choices = set()
     for action in parser._subparsers._group_actions:  # noqa: SLF001
         if getattr(action, "choices", None):
             choices.update(action.choices.keys())
-    assert "execute" not in choices
+    assert "execute" in choices
     assert "edges" in choices
     assert "paper" in choices
     assert "report" in choices
+    assert "board" in choices
     assert LIVE_ORDERS_ENABLED is False
+    args = parser.parse_args(["execute"])
+    assert args.all_open is False
 
 
 def test_edges_defaults_today_only() -> None:
@@ -481,3 +488,159 @@ def test_board_model_fit_uses_finished_only(capsys) -> None:
     out = capsys.readouterr().out
     result = json.loads(out)
     assert result["finished_train"] == 5
+
+
+# ── T7 execute tests ────────────────────────────────────────────────────
+
+
+def _seed_execute_fixture(client: FakeTennisSupabaseClient) -> None:
+    """Mapped today match + prediction + snapshot for dry-run execute."""
+    client.tables["tennis_matches"].append(
+        {
+            "id": "match-today-exec",
+            "scheduled_start_at": "2026-07-19T19:30:00Z",
+            "player_a_id": "player-x",
+            "player_b_id": "player-y",
+            "status": "scheduled",
+            "season": 2026,
+            "winner_player_id": None,
+            "is_retirement": False,
+            "is_walkover": False,
+        }
+    )
+    client.tables["tennis_matches"].append(
+        {
+            "id": "match-tomorrow-exec",
+            "scheduled_start_at": "2026-07-20T19:30:00Z",
+            "player_a_id": "player-x",
+            "player_b_id": "player-y",
+            "status": "scheduled",
+            "season": 2026,
+            "winner_player_id": None,
+            "is_retirement": False,
+            "is_walkover": False,
+        }
+    )
+    repo = TennisSignalRepository(client)
+    repo.upsert_prediction(
+        Prediction(
+            match_id="match-today-exec",
+            model_version="tennis-elo-career-v1",
+            predicted_at=T0,
+            kickoff_at=KICKOFF,
+            p_player_a=0.70,
+            p_player_b=0.30,
+        )
+    )
+    repo.upsert_prediction(
+        Prediction(
+            match_id="match-tomorrow-exec",
+            model_version="tennis-elo-career-v1",
+            predicted_at=datetime(2026, 7, 20, 12, 0, tzinfo=UTC),
+            kickoff_at=datetime(2026, 7, 20, 19, 30, tzinfo=UTC),
+            p_player_a=0.70,
+            p_player_b=0.30,
+        )
+    )
+    client.tables["tennis_market_match_mappings"].append(
+        {
+            "market_ticker": "KXATPMATCH-26JUL19EXEC-A",
+            "mapping_status": "mapped",
+            "match_id": "match-today-exec",
+            "contract_type": "match_winner",
+            "contract_outcome": "player_a",
+            "candidate_match_ids": [],
+        }
+    )
+    client.tables["tennis_market_match_mappings"].append(
+        {
+            "market_ticker": "KXATPMATCH-26JUL20EXEC-A",
+            "mapping_status": "mapped",
+            "match_id": "match-tomorrow-exec",
+            "contract_type": "match_winner",
+            "contract_outcome": "player_a",
+            "candidate_match_ids": [],
+        }
+    )
+    for ticker, match_id, observed in (
+        ("KXATPMATCH-26JUL19EXEC-A", "match-today-exec", "2026-07-19T15:00:00Z"),
+        ("KXATPMATCH-26JUL20EXEC-A", "match-tomorrow-exec", "2026-07-20T15:00:00Z"),
+    ):
+        client.tables["tennis_market_snapshots"].append(
+            {
+                "market_ticker": ticker,
+                "match_id": match_id,
+                "period_start_at": observed,
+                "period_end_at": observed,
+                "interval_minutes": 0,
+                "yes_ask": "0.40",
+                "yes_bid": "0.38",
+                "volume": "0",
+                "open_interest": "0",
+                "raw_payload": {},
+                "source_provider": "kalshi",
+            }
+        )
+
+
+def test_execute_dry_run_never_calls_create_order(capsys) -> None:
+    client = FakeTennisSupabaseClient()
+    _seed_execute_fixture(client)
+    calls: list[dict] = []
+
+    class FakeKalshi:
+        def create_order(self, body: dict) -> dict:
+            calls.append(body)
+            return {"order_id": "should-not-happen"}
+
+    code = main(
+        ["execute", "--today", "2026-07-19"],
+        client=client,
+        settings=_settings(tennis_live_orders=False, live_orders=True),
+        kalshi_client=FakeKalshi(),
+    )
+    assert code == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["command"] == "execute"
+    assert result["mode"] == "dry_run"
+    assert result["tennis_live_orders"] is False
+    assert result["live_orders"] is False
+    assert result["today_only"] is True
+    assert result["today_rule"] == "exact_utc_today"
+    assert result["submitted"] == 0
+    assert result["buy_signals"] >= 1
+    assert len(result["orders"]) == result["buy_signals"]
+    assert result["orders"][0]["ticker"] == "KXATPMATCH-26JUL19EXEC-A"
+    assert "kalshi_body" in result["orders"][0]
+    assert calls == []
+
+
+def test_execute_exact_utc_today_excludes_today_plus_one(capsys) -> None:
+    """today∪today+1 is in load_matches; execute keeps exact UTC today only."""
+    client = FakeTennisSupabaseClient()
+    _seed_execute_fixture(client)
+    code = main(
+        ["execute", "--today", "2026-07-19"],
+        client=client,
+        settings=_settings(),
+    )
+    assert code == 0
+    result = json.loads(capsys.readouterr().out)
+    tickers = {o["ticker"] for o in result["orders"]}
+    assert "KXATPMATCH-26JUL19EXEC-A" in tickers
+    assert "KXATPMATCH-26JUL20EXEC-A" not in tickers
+
+
+def test_execute_empty_predictions(capsys) -> None:
+    client = FakeTennisSupabaseClient()
+    code = main(
+        ["execute", "--today", "2026-07-19"],
+        client=client,
+        settings=_settings(),
+    )
+    assert code == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "empty"
+    assert result["mode"] == "dry_run"
+    assert result["orders"] == []
+    assert result["tennis_live_orders"] is False
