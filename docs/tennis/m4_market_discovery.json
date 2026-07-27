@@ -1,114 +1,48 @@
 {
   "error": null,
   "event_ticker_pattern": {
-    "description": "series + date token + player abbreviation stem; markets are per-player under the event. Prefer yes_sub_title for player names.",
+    "description": "series + date token + player abbreviation stem; markets are per-player under the event (group-by-event). Prefer yes_sub_title for player names.",
     "example": "KXATPMATCH-26JUL27GIRHEW"
   },
-  "generated_at": "2026-07-27T00:33:12.970764Z",
-  "mode": "live",
+  "generated_at": "2026-07-27T04:50:44.563084Z",
+  "mode": "fixture_dry_run",
+  "ops_today_only_default": "Map/snapshot CLIs default to UTC today event-date filter; this discovery artifact may list all open markets.",
   "primary_series": [
     "KXATPMATCH",
     "KXWTAMATCH"
   ],
+  "secondary_series_oos": "Futures/props and non-KXATPMATCH/KXWTAMATCH series are out of scope for v1 mapping \u2014 see docs/tennis/m4_secondary_series.md",
   "secrets": "none \u2014 artifact must never contain API keys or PEM material",
   "series": [
     {
-      "event_count": 27,
+      "event_count": 1,
       "example_event_pattern": "KXATPMATCH-26JUL27GIRHEW",
-      "market_count": 54,
+      "group_by_event_note": "Markets are grouped by event_ticker; each match event typically has two binary YES markets (one per player).",
+      "market_count": 2,
+      "non_primary_market_count": 0,
+      "note": "Fixture / dry-run sample \u2014 not live Kalshi data. Player names illustrate yes_sub_title matching; ticker crumbs alone must not be used to invent names.",
+      "primary_market_count": 2,
       "sample_events": [
         {
-          "event_ticker": "KXATPMATCH-26JUL26BROMOU",
+          "event_ticker": "KXATPMATCH-26JUL27GIRHEW",
           "markets": [
             {
-              "no_sub_title": "Corentin Moutet",
-              "status": "active",
-              "ticker": "KXATPMATCH-26JUL26BROMOU-MOU",
-              "title": "Will Corentin Moutet win the Brooksby vs Moutet: Round Of 32 match?",
-              "yes_sub_title": "Corentin Moutet"
+              "contract_type": "match_winner",
+              "is_primary": true,
+              "no_sub_title": "Herbert",
+              "status": "open",
+              "ticker": "KXATPMATCH-26JUL27GIRHEW-GIR",
+              "title": "Will Giron win the Giron vs Herbert match?",
+              "yes_sub_title": "Giron"
             },
             {
-              "no_sub_title": "Jenson Brooksby",
-              "status": "active",
-              "ticker": "KXATPMATCH-26JUL26BROMOU-BRO",
-              "title": "Will Jenson Brooksby win the Brooksby vs Moutet: Round Of 32 match?",
-              "yes_sub_title": "Jenson Brooksby"
-            }
-          ]
-        },
-        {
-          "event_ticker": "KXATPMATCH-26JUL26HERMAG",
-          "markets": [
-            {
-              "no_sub_title": "Alan Magadan",
-              "status": "active",
-              "ticker": "KXATPMATCH-26JUL26HERMAG-MAG",
-              "title": "Will Alan Magadan win the Hernandez vs Magadan: Qualification Final match?",
-              "yes_sub_title": "Alan Magadan"
-            },
-            {
-              "no_sub_title": "Alex Hernandez",
-              "status": "active",
-              "ticker": "KXATPMATCH-26JUL26HERMAG-HER",
-              "title": "Will Alex Hernandez win the Hernandez vs Magadan: Qualification Final match?",
-              "yes_sub_title": "Alex Hernandez"
-            }
-          ]
-        },
-        {
-          "event_ticker": "KXATPMATCH-26JUL26KOUDIM",
-          "markets": [
-            {
-              "no_sub_title": "Moise Kouame",
-              "status": "active",
-              "ticker": "KXATPMATCH-26JUL26KOUDIM-KOU",
-              "title": "Will Moise Kouame win the Kouame vs Dimitrov: Round Of 32 match?",
-              "yes_sub_title": "Moise Kouame"
-            },
-            {
-              "no_sub_title": "Grigor Dimitrov",
-              "status": "active",
-              "ticker": "KXATPMATCH-26JUL26KOUDIM-DIM",
-              "title": "Will Grigor Dimitrov win the Kouame vs Dimitrov: Round Of 32 match?",
-              "yes_sub_title": "Grigor Dimitrov"
-            }
-          ]
-        },
-        {
-          "event_ticker": "KXATPMATCH-26JUL26KWONWIN",
-          "markets": [
-            {
-              "no_sub_title": "Edward Winter",
-              "status": "active",
-              "ticker": "KXATPMATCH-26JUL26KWONWIN-WIN",
-              "title": "Will Edward Winter win the Kwon vs Winter: Qualification Final match?",
-              "yes_sub_title": "Edward Winter"
-            },
-            {
-              "no_sub_title": "Soonwoo Kwon",
-              "status": "active",
-              "ticker": "KXATPMATCH-26JUL26KWONWIN-KWON",
-              "title": "Will Soonwoo Kwon win the Kwon vs Winter: Qualification Final match?",
-              "yes_sub_title": "Soonwoo Kwon"
-            }
-          ]
-        },
-        {
-          "event_ticker": "KXATPMATCH-26JUL26MAYPAS",
-          "markets": [
-            {
-              "no_sub_title": "Roger Pascual Ferra",
-              "status": "active",
-              "ticker": "KXATPMATCH-26JUL26MAYPAS-PAS",
-              "title": "Will Roger Pascual Ferra win the Mayo vs Pascual Ferra: Qualification Final match?",
-              "yes_sub_title": "Roger Pascual Ferra"
-            },
-            {
-              "no_sub_title": "Aidan Mayo",
-              "status": "active",
-              "ticker": "KXATPMATCH-26JUL26MAYPAS-MAY",
-              "title": "Will Aidan Mayo win the Mayo vs Pascual Ferra: Qualification Final match?",
-              "yes_sub_title": "Aidan Mayo"
+              "contract_type": "match_winner",
+              "is_primary": true,
+              "no_sub_title": "Giron",
+              "status": "open",
+              "ticker": "KXATPMATCH-26JUL27GIRHEW-HER",
+              "title": "Will Herbert win the Giron vs Herbert match?",
+              "yes_sub_title": "Herbert"
             }
           ]
         }
@@ -117,102 +51,34 @@
       "status_filter": "open"
     },
     {
-      "event_count": 23,
+      "event_count": 1,
       "example_event_pattern": "KXATPMATCH-26JUL27GIRHEW",
-      "market_count": 46,
+      "group_by_event_note": "Markets are grouped by event_ticker; each match event typically has two binary YES markets (one per player).",
+      "market_count": 2,
+      "non_primary_market_count": 0,
+      "note": "Fixture / dry-run sample \u2014 not live Kalshi data. Player names illustrate yes_sub_title matching; ticker crumbs alone must not be used to invent names.",
+      "primary_market_count": 2,
       "sample_events": [
         {
-          "event_ticker": "KXWTAMATCH-26JUL26GIBMAR",
+          "event_ticker": "KXWTAMATCH-26JUL27SAMNOS",
           "markets": [
             {
-              "no_sub_title": "Tatjana Maria",
-              "status": "active",
-              "ticker": "KXWTAMATCH-26JUL26GIBMAR-MAR",
-              "title": "Will Tatjana Maria win the Gibson vs Maria: Round Of 32 match?",
-              "yes_sub_title": "Tatjana Maria"
+              "contract_type": "match_winner",
+              "is_primary": true,
+              "no_sub_title": "Noskova",
+              "status": "open",
+              "ticker": "KXWTAMATCH-26JUL27SAMNOS-SAM",
+              "title": "Will Samsonova win the Samsonova vs Noskova match?",
+              "yes_sub_title": "Samsonova"
             },
             {
-              "no_sub_title": "Talia Gibson",
-              "status": "active",
-              "ticker": "KXWTAMATCH-26JUL26GIBMAR-GIB",
-              "title": "Will Talia Gibson win the Gibson vs Maria: Round Of 32 match?",
-              "yes_sub_title": "Talia Gibson"
-            }
-          ]
-        },
-        {
-          "event_ticker": "KXWTAMATCH-26JUL26JOIOSU",
-          "markets": [
-            {
-              "no_sub_title": "Whitney Osuigwe",
-              "status": "active",
-              "ticker": "KXWTAMATCH-26JUL26JOIOSU-OSU",
-              "title": "Will Whitney Osuigwe win the Joint vs Osuigwe: Round Of 32 match?",
-              "yes_sub_title": "Whitney Osuigwe"
-            },
-            {
-              "no_sub_title": "Maya Joint",
-              "status": "active",
-              "ticker": "KXWTAMATCH-26JUL26JOIOSU-JOI",
-              "title": "Will Maya Joint win the Joint vs Osuigwe: Round Of 32 match?",
-              "yes_sub_title": "Maya Joint"
-            }
-          ]
-        },
-        {
-          "event_ticker": "KXWTAMATCH-26JUL26LIUKOZ",
-          "markets": [
-            {
-              "no_sub_title": "Kristina Liutova",
-              "status": "active",
-              "ticker": "KXWTAMATCH-26JUL26LIUKOZ-LIU",
-              "title": "Will Kristina Liutova win the Liutova vs Kozyreva: Qualification Final match?",
-              "yes_sub_title": "Kristina Liutova"
-            },
-            {
-              "no_sub_title": "Maria Kozyreva",
-              "status": "active",
-              "ticker": "KXWTAMATCH-26JUL26LIUKOZ-KOZ",
-              "title": "Will Maria Kozyreva win the Liutova vs Kozyreva: Qualification Final match?",
-              "yes_sub_title": "Maria Kozyreva"
-            }
-          ]
-        },
-        {
-          "event_ticker": "KXWTAMATCH-26JUL26PRODRE",
-          "markets": [
-            {
-              "no_sub_title": "Tatiana Prozorova",
-              "status": "active",
-              "ticker": "KXWTAMATCH-26JUL26PRODRE-PRO",
-              "title": "Will Tatiana Prozorova win the Prozorova vs Drenser-Hagmann: Qualification Final match?",
-              "yes_sub_title": "Tatiana Prozorova"
-            },
-            {
-              "no_sub_title": "Kennedy Drenser-Hagmann",
-              "status": "active",
-              "ticker": "KXWTAMATCH-26JUL26PRODRE-DRE",
-              "title": "Will Kennedy Drenser-Hagmann win the Prozorova vs Drenser-Hagmann: Qualification Final match?",
-              "yes_sub_title": "Kennedy Drenser-Hagmann"
-            }
-          ]
-        },
-        {
-          "event_ticker": "KXWTAMATCH-26JUL26SEBTEI",
-          "markets": [
-            {
-              "no_sub_title": "Aran Teixido Garcia",
-              "status": "active",
-              "ticker": "KXWTAMATCH-26JUL26SEBTEI-TEI",
-              "title": "Will Aran Teixido Garcia win the Sebov vs Teixido Garcia: Qualification Final match?",
-              "yes_sub_title": "Aran Teixido Garcia"
-            },
-            {
-              "no_sub_title": "Katherine Sebov",
-              "status": "active",
-              "ticker": "KXWTAMATCH-26JUL26SEBTEI-SEB",
-              "title": "Will Katherine Sebov win the Sebov vs Teixido Garcia: Qualification Final match?",
-              "yes_sub_title": "Katherine Sebov"
+              "contract_type": "match_winner",
+              "is_primary": true,
+              "no_sub_title": "Samsonova",
+              "status": "open",
+              "ticker": "KXWTAMATCH-26JUL27SAMNOS-NOS",
+              "title": "Will Noskova win the Samsonova vs Noskova match?",
+              "yes_sub_title": "Noskova"
             }
           ]
         }

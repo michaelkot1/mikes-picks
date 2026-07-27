@@ -18,8 +18,9 @@ class FakeTable:
     rows: list[dict[str, Any]]
     _filters: list[tuple[str, Any]] = field(default_factory=list)
     _op: str | None = None
-    _payload: dict[str, Any] | None = None
+    _payload: dict[str, Any] | list[dict[str, Any]] | None = None
     _on_conflict: list[str] = field(default_factory=list)
+    _ignore_duplicates: bool = False
     _order_by: list[tuple[str, bool]] = field(default_factory=list)
     _range: tuple[int, int] | None = None
 
@@ -47,7 +48,7 @@ class FakeTable:
 
     def upsert(
         self,
-        payload: dict[str, Any],
+        payload: dict[str, Any] | list[dict[str, Any]],
         *,
         on_conflict: str = "",
         ignore_duplicates: bool = False,
@@ -55,6 +56,7 @@ class FakeTable:
         self._op = "upsert"
         self._payload = payload
         self._on_conflict = [c.strip() for c in on_conflict.split(",") if c.strip()]
+        self._ignore_duplicates = ignore_duplicates
         return self
 
     def execute(self) -> FakeResult:
@@ -71,22 +73,32 @@ class FakeTable:
                 data = data[start : stop + 1]
             return FakeResult(data=[dict(row) for row in data])
         if self._op == "insert":
-            row = dict(self._payload or {})
+            row = dict(self._payload or {})  # type: ignore[arg-type]
             row.setdefault("id", str(uuid.uuid4()))
             self.rows.append(row)
             return FakeResult(data=[dict(row)])
         if self._op == "upsert":
-            payload = dict(self._payload or {})
-            if self._on_conflict:
-                key = tuple(payload.get(c) for c in self._on_conflict)
-                for row in self.rows:
-                    if tuple(row.get(c) for c in self._on_conflict) == key:
-                        row.update(payload)
-                        return FakeResult(data=[dict(row)])
-            payload.setdefault("id", str(uuid.uuid4()))
-            self.rows.append(payload)
-            return FakeResult(data=[dict(payload)])
+            payloads = self._payload
+            if isinstance(payloads, list):
+                results: list[dict[str, Any]] = []
+                for item in payloads:
+                    results.extend(self._upsert_one(dict(item)))
+                return FakeResult(data=results)
+            return FakeResult(data=self._upsert_one(dict(payloads or {})))
         raise AssertionError(f"execute() called without an operation on {self.name}")
+
+    def _upsert_one(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
+        if self._on_conflict:
+            key = tuple(payload.get(c) for c in self._on_conflict)
+            for row in self.rows:
+                if tuple(row.get(c) for c in self._on_conflict) == key:
+                    if self._ignore_duplicates:
+                        return []
+                    row.update(payload)
+                    return [dict(row)]
+        payload.setdefault("id", str(uuid.uuid4()))
+        self.rows.append(payload)
+        return [dict(payload)]
 
 
 class FakeTennisSupabaseClient:
@@ -96,7 +108,14 @@ class FakeTennisSupabaseClient:
             "tennis_player_aliases": [],
             "tennis_matches": [],
             "tennis_rankings": [],
+            "tennis_features": [],
+            "tennis_ratings_state": [],
+            "tennis_backtest_runs": [],
+            "tennis_market_match_mappings": [],
+            "tennis_market_snapshots": [],
         }
 
     def table(self, name: str) -> FakeTable:
+        if name not in self.tables:
+            self.tables[name] = []
         return FakeTable(name=name, rows=self.tables[name])
