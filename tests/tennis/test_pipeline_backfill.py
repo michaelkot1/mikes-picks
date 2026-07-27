@@ -121,3 +121,19 @@ def test_allow_live_writes_via_injected_deps() -> None:
     assert summary.live_blocked is False
     assert summary.matches_upserted == 1
     assert len(client.tables["tennis_matches"]) == 1
+
+
+def test_backfill_date_from_to_overrides_season_window() -> None:
+    provider = FixtureProvider([_match()], once=True)
+    summary = run_backfill_from_settings(
+        season_spec="2026",
+        date_from=date(2026, 5, 1),
+        date_to=date(2026, 5, 7),
+        dry_run=True,
+        allow_live=True,
+        provider=provider,
+        repository=TennisMatchRepository(FakeTennisSupabaseClient()),
+    )
+    assert summary.date_start == "2026-05-01"
+    assert summary.date_stop == "2026-05-07"
+    assert provider.fetch_calls == [(date(2026, 5, 1), date(2026, 5, 7))]

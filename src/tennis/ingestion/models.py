@@ -161,3 +161,24 @@ class TennisIngestSummary(BaseModel):
     dry_run: bool = False
     live_blocked: bool = False
     note: str | None = None
+
+
+class TennisSlateIngestSummary(BaseModel):
+    """Counts from Kalshi-first slate ingest (today's bettable players)."""
+
+    kalshi_events: list[str] = Field(default_factory=list)
+    player_names: list[str] = Field(default_factory=list)
+    date_start: str | None = None
+    date_stop: str | None = None
+    live_matches_fetched: int = 0
+    scheduled_matches_fetched: int = 0
+    history_matches_fetched: int = 0
+    fixtures_fetched: int = 0
+    fixtures_kept: int = 0
+    matches_upserted: int = 0
+    players_upserted: int = 0
+    aliases_upserted: int = 0
+    skipped_ambiguous_players: int = 0
+    dry_run: bool = False
+    live_blocked: bool = False
+    note: str | None = None

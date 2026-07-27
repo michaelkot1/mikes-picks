@@ -78,6 +78,47 @@ def discover_series_live(client: KalshiClient, series_ticker: str) -> dict[str, 
     }
 
 
+def fetch_open_tennis_markets(settings: Settings) -> list[dict[str, Any]]:
+    """Return all open KXATPMATCH / KXWTAMATCH markets (live Kalshi call)."""
+    if not _kalshi_creds_present(settings):
+        raise ValueError(
+            "Kalshi credentials missing or incomplete "
+            "(env: KALSHI_API_KEY, KALSHI_PRIVATE_KEY)"
+        )
+    markets: list[dict[str, Any]] = []
+    with KalshiClient(
+        api_key_id=settings.kalshi_api_key.get_secret_value(),
+        private_key_pem=settings.kalshi_private_key.get_secret_value(),
+        base_url=settings.kalshi_api_base_url,
+    ) as client:
+        for series in TENNIS_SERIES:
+            markets.extend(
+                client.paginate(
+                    "/markets",
+                    items_key="markets",
+                    params={"series_ticker": series, "status": "open"},
+                )
+            )
+    return markets
+
+
+def extract_slate_from_markets(
+    markets: list[dict[str, Any]],
+) -> tuple[list[str], list[str]]:
+    """Extract unique player names and event tickers from open tennis markets."""
+    player_names: set[str] = set()
+    event_tickers: set[str] = set()
+    for market in markets:
+        event_ticker = str(market.get("event_ticker") or "").strip()
+        if event_ticker:
+            event_tickers.add(event_ticker)
+        for field in ("yes_sub_title", "no_sub_title"):
+            name = str(market.get(field) or "").strip()
+            if name:
+                player_names.add(name)
+    return sorted(player_names), sorted(event_tickers)
+
+
 def fixture_series_block(series_ticker: str) -> dict[str, Any]:
     """Dry-run shape documenting the Kalshi tennis event pattern."""
     if series_ticker == "KXATPMATCH":

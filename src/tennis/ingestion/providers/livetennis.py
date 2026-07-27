@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -29,6 +30,12 @@ PROVIDER_NAME = "livetennis"
 # granular (challenger_men, etc.). We filter client-side for singles + scope.
 KALSHI_TOUR_FILTERS = ("atp", "wta", "challenger")
 PAGE_LIMIT = 200
+# Rankings have no standings endpoint; /players is "ranked first" but unbounded
+# pagination times out on Basic. Cap pages so ATP/WTA top lists still land.
+RANKINGS_MAX_PLAYER_PAGES = 5  # 5 * 200 = 1000 player rows scanned
+# Transient Cloudflare / peer resets observed during live smoke; retry briefly.
+_TRANSIENT_GET_RETRIES = 5
+_TRANSIENT_GET_BACKOFF_SECONDS = 2.0
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +57,37 @@ class LiveTennisProvider:
             raise ValueError("api_key must be non-empty")
         self._api_key = api_key
         self._client = client
+        self._owns_client = client is None
         self._timeout = timeout_seconds
         self._base_url = base_url.rstrip("/")
+
+    def close(self) -> None:
+        """Close an owned httpx client (no-op when a client was injected)."""
+        if self._owns_client and self._client is not None:
+            self._client.close()
+            self._client = None
+
+    def _ensure_client(self) -> httpx.Client:
+        if self._client is None:
+            # Reuse one client across pages/chunks — opening a new TLS session
+            # per request contributed to intermittent Cloudflare resets.
+            self._client = httpx.Client(timeout=self._timeout)
+        return self._client
+
+    def fetch_status_matches(self, *, status: str) -> list[NormalizedTennisMatch]:
+        """Fetch live or scheduled fixtures via GET /matches?status=…"""
+        cleaned = status.strip().lower()
+        if not cleaned:
+            raise ValueError("status must be non-empty")
+        raw_rows = self._paginate("/matches", params={"status": cleaned})
+        matches: list[NormalizedTennisMatch] = []
+        for raw in raw_rows:
+            if not isinstance(raw, dict):
+                continue
+            normalized = normalize_livetennis_match(raw)
+            if normalized is not None:
+                matches.append(normalized)
+        return matches
 
     def fetch_matches(
         self,
@@ -89,8 +125,12 @@ class LiveTennisProvider:
         if cleaned not in {"ATP", "WTA"}:
             raise ValueError("tour must be ATP or WTA")
         as_of = datetime.now(timezone.utc).date()
-        # Page players; filter to the requested tour and rows with a rank.
-        raw_rows = self._paginate("/players", params={})
+        # Page players (ranked first per docs); cap pages to avoid ReadTimeout.
+        raw_rows = self._paginate(
+            "/players",
+            params={},
+            max_pages=RANKINGS_MAX_PLAYER_PAGES,
+        )
         rankings: list[NormalizedRanking] = []
         seen_ids: set[str] = set()
         for raw in raw_rows:
@@ -114,12 +154,15 @@ class LiveTennisProvider:
         path: str,
         *,
         params: dict[str, Any],
+        max_pages: int | None = None,
     ) -> list[dict[str, Any]]:
         offset = 0
         out: list[dict[str, Any]] = []
+        pages = 0
         while True:
             page_params = {**params, "limit": PAGE_LIMIT, "offset": offset}
             payload = self._get(path, page_params)
+            pages += 1
             data = payload.get("data")
             if not isinstance(data, list):
                 break
@@ -128,6 +171,8 @@ class LiveTennisProvider:
                     out.append(item)
             meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
             count = meta.get("count")
+            if max_pages is not None and pages >= max_pages:
+                break
             if len(data) < PAGE_LIMIT:
                 break
             if isinstance(count, int) and offset + len(data) >= count:
@@ -144,14 +189,58 @@ class LiveTennisProvider:
         httpx_logger = logging.getLogger("httpx")
         prior_level = httpx_logger.level
         httpx_logger.setLevel(logging.WARNING)
+        response: httpx.Response | None = None
+        last_exc: Exception | None = None
         try:
-            if self._client is not None:
-                response = self._client.get(url, params=params or {}, headers=headers)
-            else:
-                with httpx.Client(timeout=self._timeout) as client:
+            client = self._ensure_client()
+            for attempt in range(1, _TRANSIENT_GET_RETRIES + 1):
+                try:
                     response = client.get(url, params=params or {}, headers=headers)
+                except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as exc:
+                    last_exc = exc
+                    if attempt >= _TRANSIENT_GET_RETRIES:
+                        raise
+                    sleep_for = _TRANSIENT_GET_BACKOFF_SECONDS * attempt
+                    logger.warning(
+                        "LiveTennisAPI transient %s on %s (attempt %s/%s); retry in %.1fs",
+                        type(exc).__name__,
+                        path,
+                        attempt,
+                        _TRANSIENT_GET_RETRIES,
+                        sleep_for,
+                    )
+                    time.sleep(sleep_for)
+                    # Drop a half-dead connection before retrying.
+                    if self._owns_client:
+                        client.close()
+                        self._client = None
+                        client = self._ensure_client()
+                    continue
+
+                # Honor 429 Retry-After inside the retry loop (Basic: 60/min).
+                if response.status_code == 429 and attempt < _TRANSIENT_GET_RETRIES:
+                    retry_after = response.headers.get("Retry-After", "")
+                    try:
+                        sleep_for = float(retry_after)
+                    except (TypeError, ValueError):
+                        sleep_for = _TRANSIENT_GET_BACKOFF_SECONDS * attempt
+                    sleep_for = max(sleep_for, 1.0) + 1.0
+                    logger.warning(
+                        "LiveTennisAPI rate limited on %s (attempt %s/%s); retry in %.1fs",
+                        path,
+                        attempt,
+                        _TRANSIENT_GET_RETRIES,
+                        sleep_for,
+                    )
+                    time.sleep(sleep_for)
+                    continue
+                break
         finally:
             httpx_logger.setLevel(prior_level)
+
+        if response is None:
+            assert last_exc is not None
+            raise last_exc
 
         _raise_for_livetennis_status(response)
         payload = response.json()

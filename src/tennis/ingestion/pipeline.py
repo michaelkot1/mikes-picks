@@ -160,6 +160,8 @@ def run_ingest(
 def run_backfill_from_settings(
     *,
     season_spec: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
     dry_run: bool = False,
     include_rankings: bool = False,
     allow_live: bool = False,
@@ -171,13 +173,20 @@ def run_backfill_from_settings(
 
     Live (non-dry-run) backfill stays blocked until coverage is confirmed,
     unless ``allow_live=True`` is passed explicitly after owner sign-off.
+
+    When ``date_from`` / ``date_to`` are set they override the season calendar
+    window (useful for partial backfills instead of a full season).
     """
     seasons = (
         parse_season_spec(season_spec)
         if season_spec is not None
         else list(DEFAULT_BACKFILL_SEASONS)
     )
-    date_start, date_stop = season_date_window(seasons)
+    if date_from is not None or date_to is not None:
+        date_start = date_from or date(min(seasons), 1, 1)
+        date_stop = date_to or date(max(seasons), 12, 31)
+    else:
+        date_start, date_stop = season_date_window(seasons)
 
     if not dry_run and not allow_live:
         logger.warning(LIVE_BACKFILL_BLOCK_REASON)
@@ -203,14 +212,19 @@ def run_backfill_from_settings(
     else:
         resolved_repository = TennisMatchRepository(create_supabase_client(_settings()))
 
-    summary = run_ingest(
-        date_start=date_start,
-        date_stop=date_stop,
-        provider=resolved_provider,
-        repository=resolved_repository,
-        dry_run=dry_run,
-        include_rankings=include_rankings,
-    )
+    try:
+        summary = run_ingest(
+            date_start=date_start,
+            date_stop=date_stop,
+            provider=resolved_provider,
+            repository=resolved_repository,
+            dry_run=dry_run,
+            include_rankings=include_rankings,
+        )
+    finally:
+        close = getattr(resolved_provider, "close", None)
+        if callable(close) and provider is None:
+            close()
     summary.seasons = list(seasons)
     return summary
 

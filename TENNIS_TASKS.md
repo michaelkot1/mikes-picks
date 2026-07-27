@@ -77,6 +77,10 @@ tables/models.
   `--allow-live` backfill + public spot-check pending owner
   `LIVETENNIS_API_KEY` (Basic plan). Prior API-Tennis key failure
   archived in `docs/tennis/t0_api_tennis_smoke_notes.md`.
+  → **Ops default (2026-07-27):** use Kalshi-first slate ingest
+  (`python -m tennis.ingestion slate --allow-live`), not full-season
+  `--seasons 2026` backfill. See `docs/tennis/m1_slate_ingest_ops.md`.
+  Partial history: `backfill --from/--to`.
 - [x] **T1-5** Freshness job design (cadence, re-fetch window,
   observability) — implement or defer explicitly. *Verify:* design in
   `TENNIS_PLAN.md` or `docs/tennis/`.

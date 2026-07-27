@@ -51,6 +51,16 @@ uv run python -m tennis.ingestion.smoke_livetennis
 uv run python -m tennis.ingestion backfill --seasons 2026 --allow-live --include-rankings
 ```
 
+## Default ops path (2026-07-27)
+
+Use **Kalshi-first slate ingest** instead of full-season backfill:
+
+```bash
+uv run python -m tennis.ingestion slate --allow-live
+```
+
+See `docs/tennis/m1_slate_ingest_ops.md`. Partial history: `backfill --from/--to`.
+
 ## Archived prior provider
 
 API-Tennis was abandoned after credential failure — see `docs/tennis/t0_api_tennis_smoke_notes.md` (historical only; not primary).
