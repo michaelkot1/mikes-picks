@@ -14,6 +14,14 @@ from tennis.backtest.metrics import (
     expected_calibration_error,
     summarize,
 )
+from tennis.backtest.set_loss import (
+    SetLossBaselineRun,
+    SetLossEvent,
+    build_first_set_loss_dataset,
+    empirical_comeback_rate,
+    first_set_loss_event,
+    walk_forward_comeback_baseline,
+)
 
 __all__ = [
     "BacktestRun",
@@ -21,9 +29,15 @@ __all__ = [
     "FoldConfig",
     "MetricSummary",
     "PredictionRecord",
+    "SetLossBaselineRun",
+    "SetLossEvent",
+    "build_first_set_loss_dataset",
     "calibrate_run",
+    "empirical_comeback_rate",
     "expected_calibration_error",
+    "first_set_loss_event",
     "generate_folds",
     "run_backtest",
     "summarize",
+    "walk_forward_comeback_baseline",
 ]

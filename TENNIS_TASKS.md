@@ -263,16 +263,28 @@ tables/models.
 
 ## T-M7.5 — Set-loss / live second stage *(research)*
 
-- [ ] **T7.5-1** Literature + Kalshi live-market feasibility note
+- [x] **T7.5-1** Literature + Kalshi live-market feasibility note
   (what series/tickers update in-play, if any). *Verify:* short doc in
   `docs/tennis/`.
-- [ ] **T7.5-2** Offline mid-match / set-loss dataset and baseline
+  → `docs/tennis/m75_live_market_feasibility.md` — literature cites OK;
+  stored `tennis_market_snapshots` empty → in-play quote continuity
+  **unverified**. Today-only ops vs historical research called out.
+- [x] **T7.5-2** Offline mid-match / set-loss dataset and baseline
   model (no production trading). *Verify:* walk-forward metrics only.
-- [ ] **T7.5-3** Compare to live or next-snapshot Kalshi prices after
+  → `src/tennis/backtest/set_loss.py` + `tests/tennis/test_set_loss.py`
+  (first-set-loss labels + expanding comeback-rate baseline). **No**
+  Kalshi price join (blocked on empty mappings/snapshots). Not wired to
+  board/execute.
+- [x] **T7.5-3** Compare to live or next-snapshot Kalshi prices after
   fees; honest ROI assessment. *Verify:* go/no-go artifact; **default
   no-go** unless edge survives.
-- [ ] **T7.5-4** If no-go, leave Stage 2 parked; do not couple into
+  → `docs/tennis/m75_go_no_go.md` — **NO-GO**; fee-aware live ROI not
+  measurable without in-play snapshot series.
+- [x] **T7.5-4** If no-go, leave Stage 2 parked; do not couple into
   T-M7 live path.
+  → Stage 2 parked; no execute/ExitPolicy coupling. Stage 1 paper
+  measurement path documented in `docs/tennis/m75_paper_measurement.md`
+  (+ ops checklist cadence).
 
 ## Open / blocked
 
