@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,26 @@ from settings import Settings, load_settings
 TENNIS_SERIES = ("KXATPMATCH", "KXWTAMATCH")
 DEFAULT_ARTIFACT = Path("docs/tennis/m4_market_discovery.json")
 EXAMPLE_EVENT_TICKER = "KXATPMATCH-26JUL27GIRHEW"
+
+# Event tickers look like KXATPMATCH-26JUL26BROMOU (DD + MON + YY + stem).
+_EVENT_DATE_TOKEN_RE = re.compile(
+    r"^(?:KXATPMATCH|KXWTAMATCH)-(\d{2}[A-Z]{3}\d{2})",
+    re.IGNORECASE,
+)
+_MONTH_ABBR_TO_NUM = {
+    "JAN": 1,
+    "FEB": 2,
+    "MAR": 3,
+    "APR": 4,
+    "MAY": 5,
+    "JUN": 6,
+    "JUL": 7,
+    "AUG": 8,
+    "SEP": 9,
+    "OCT": 10,
+    "NOV": 11,
+    "DEC": 12,
+}
 
 
 def _kalshi_creds_present(settings: Settings) -> bool:
@@ -102,13 +123,63 @@ def fetch_open_tennis_markets(settings: Settings) -> list[dict[str, Any]]:
     return markets
 
 
+def parse_kalshi_event_date_token(event_ticker: str) -> date | None:
+    """Parse the UTC calendar-date token from a Kalshi tennis event ticker.
+
+    Example: ``KXATPMATCH-26JUL26BROMOU`` → ``date(2026, 7, 26)``.
+    """
+    text = (event_ticker or "").strip().upper()
+    match = _EVENT_DATE_TOKEN_RE.match(text)
+    if not match:
+        return None
+    token = match.group(1).upper()
+    day = int(token[:2])
+    month = _MONTH_ABBR_TO_NUM.get(token[2:5])
+    year = 2000 + int(token[5:7])
+    if month is None:
+        return None
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def filter_markets_for_utc_today(
+    markets: list[dict[str, Any]],
+    *,
+    today: date | None = None,
+) -> list[dict[str, Any]]:
+    """Keep markets whose event ticker date token equals today's UTC date."""
+    target = today or datetime.now(timezone.utc).date()
+    kept: list[dict[str, Any]] = []
+    for market in markets:
+        event_ticker = str(market.get("event_ticker") or "").strip()
+        event_date = parse_kalshi_event_date_token(event_ticker)
+        if event_date == target:
+            kept.append(market)
+    return kept
+
+
 def extract_slate_from_markets(
     markets: list[dict[str, Any]],
+    *,
+    today: date | None = None,
+    today_only: bool = True,
 ) -> tuple[list[str], list[str]]:
-    """Extract unique player names and event tickers from open tennis markets."""
+    """Extract unique player names and event tickers from open tennis markets.
+
+    When ``today_only`` is True (default), only events whose ticker embeds
+    today's **UTC** calendar date (e.g. ``26JUL26``) contribute players.
+    History fetch for those players is unchanged elsewhere.
+    """
+    scoped = (
+        filter_markets_for_utc_today(markets, today=today)
+        if today_only
+        else markets
+    )
     player_names: set[str] = set()
     event_tickers: set[str] = set()
-    for market in markets:
+    for market in scoped:
         event_ticker = str(market.get("event_ticker") or "").strip()
         if event_ticker:
             event_tickers.add(event_ticker)

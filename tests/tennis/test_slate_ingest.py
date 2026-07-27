@@ -104,7 +104,9 @@ def test_extract_slate_from_markets() -> None:
             "no_sub_title": "Corentin Moutet",
         },
     ]
-    names, events = extract_slate_from_markets(markets)
+    names, events = extract_slate_from_markets(
+        markets, today=date(2026, 7, 26), today_only=True
+    )
     assert events == ["KXATPMATCH-26JUL26BROMOU"]
     assert set(names) == {"Corentin Moutet", "Jenson Brooksby"}
 
@@ -151,7 +153,7 @@ def test_run_slate_ingest_filters_and_upserts() -> None:
 def test_run_slate_from_settings_uses_injected_kalshi_markets() -> None:
     markets = [
         {
-            "event_ticker": "KXWTAMATCH-TEST",
+            "event_ticker": "KXWTAMATCH-26JUL26SABOPP",
             "yes_sub_title": "Aryna Sabalenka",
             "no_sub_title": "Opponent",
         },
@@ -168,6 +170,7 @@ def test_run_slate_from_settings_uses_injected_kalshi_markets() -> None:
         allow_live=True,
         provider=provider,
         kalshi_markets=markets,
+        today=date(2026, 7, 26),
     )
     assert summary.player_names == ["Aryna Sabalenka", "Opponent"]
     assert summary.fixtures_kept == 1

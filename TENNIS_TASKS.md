@@ -9,7 +9,7 @@ This vertical is **parallel to** MLS (`TASKS.md`) — do not check off
 soccer tasks here, and do not implement tennis by mutating soccer
 tables/models.
 
-**Current milestone: T-M1 — Tennis data → Supabase.**
+**Current milestone: T-M2 — Features.**
 
 ## T-M0 — Bootstrap
 
@@ -94,21 +94,29 @@ tables/models.
 
 ## T-M2 — Features
 
-- [ ] **T2-1** Migration for `tennis_features` and
+- [x] **T2-1** Migration for `tennis_features` and
   `tennis_ratings_state` (versioned). *Verify:* local migration applies.
-- [ ] **T2-2** Leakage-safe pre-match feature builds: ranking gaps,
+  → SQL in
+  `supabase/migrations/20260726230000_create_tennis_features_and_ratings.sql`
+  (remote apply = owner residual QA).
+- [x] **T2-2** Leakage-safe pre-match feature builds: ranking gaps,
   surface, H2H, recent form, rest/days since last match, set-win rates
   from prior matches only. Document “knowable before start” for each.
   *Verify:* hand-computed fixture tests.
-- [ ] **T2-3** Automated leakage check: feature `as_of` strictly before
+  → `src/tennis/features/builder.py`; tests in
+  `tests/tennis/test_features_builder.py`.
+- [x] **T2-3** Automated leakage check: feature `as_of` strictly before
   match start. *Verify:* deliberate leak fixture fails the suite.
-- [ ] **T2-4** Chronological Elo state population (career Elo first);
+  → `src/tennis/features/validation.py`; fail-closed before upsert.
+- [x] **T2-4** Chronological Elo state population (career Elo first);
   surface Elo state as a versioned follow-on in the same milestone if
   capacity allows. *Verify:* deterministic rebuild; state at T uses only
   matches before T.
-- [ ] **T2-5** Retirement / walkover handling policy encoded in feature
+  → Career Elo in `src/tennis/features/ratings.py`; surface Elo deferred.
+- [x] **T2-5** Retirement / walkover handling policy encoded in feature
   + rating updates (exclude vs. count as loss — pick one, test it).
   *Verify:* fixtures cover retired matches.
+  → **Exclude** from Elo + form/H2H/set-win (`src/tennis/features/policy.py`).
 
 ## T-M3 — Baseline models + walk-forward
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timezone, timedelta
 
 from settings import Settings, load_settings
 from tennis.ingestion.models import NormalizedTennisMatch, TennisSlateIngestSummary
@@ -35,10 +35,28 @@ def default_slate_history_window(
     return start, stop
 
 
-def fetch_kalshi_slate(settings: Settings) -> tuple[list[str], list[str]]:
-    """Discover open Kalshi tennis markets and return player names + events."""
+def fetch_kalshi_slate(
+    settings: Settings,
+    *,
+    today: date | None = None,
+) -> tuple[list[str], list[str]]:
+    """Discover open Kalshi tennis markets for today's UTC date only."""
     markets = fetch_open_tennis_markets(settings)
-    return extract_slate_from_markets(markets)
+    return extract_slate_from_markets(markets, today=today, today_only=True)
+
+
+def filter_scheduled_matches_for_utc_today(
+    matches: list[NormalizedTennisMatch],
+    *,
+    today: date | None = None,
+) -> list[NormalizedTennisMatch]:
+    """Optional second gate: keep scheduled fixtures starting on UTC today."""
+    target = today or datetime.now(timezone.utc).date()
+    return [
+        match
+        for match in matches
+        if match.scheduled_start_at.astimezone(timezone.utc).date() == target
+    ]
 
 
 def run_slate_ingest(
@@ -51,9 +69,11 @@ def run_slate_ingest(
     date_stop: date,
     dry_run: bool = False,
     include_scheduled: bool = True,
+    today: date | None = None,
 ) -> TennisSlateIngestSummary:
     """Fetch live/scheduled + narrow history for Kalshi slate players only."""
     slate_set = set(player_names)
+    slate_today = today or datetime.now(timezone.utc).date()
     logger.info(
         "Starting slate ingest players=%s events=%s history=%s..%s dry_run=%s",
         len(player_names),
@@ -81,6 +101,10 @@ def run_slate_ingest(
                     logger.debug(
                         "LiveTennis %s fetch skipped (%s)", status, type(exc).__name__
                     )
+            # Second gate: scheduled/upcoming fixtures limited to UTC today.
+            scheduled_matches = filter_scheduled_matches_for_utc_today(
+                scheduled_matches, today=slate_today
+            )
 
     history_matches = provider.fetch_matches(date_start=date_start, date_stop=date_stop)
 
@@ -128,6 +152,7 @@ def run_slate_from_settings(
     provider: TennisHistoryProvider | None = None,
     repository: TennisMatchRepository | None = None,
     kalshi_markets: list[dict] | None = None,
+    today: date | None = None,
 ) -> TennisSlateIngestSummary:
     """CLI entry: discover Kalshi slate, fetch focused LiveTennis, upsert."""
     if not dry_run and not allow_live:
@@ -146,11 +171,16 @@ def run_slate_from_settings(
         )
 
     resolved_settings = settings if settings is not None else load_settings()
+    slate_today = today or datetime.now(timezone.utc).date()
 
     if kalshi_markets is not None:
-        player_names, kalshi_events = extract_slate_from_markets(kalshi_markets)
+        player_names, kalshi_events = extract_slate_from_markets(
+            kalshi_markets, today=slate_today, today_only=True
+        )
     else:
-        player_names, kalshi_events = fetch_kalshi_slate(resolved_settings)
+        player_names, kalshi_events = fetch_kalshi_slate(
+            resolved_settings, today=slate_today
+        )
 
     if not player_names:
         start, stop = default_slate_history_window(history_days=history_days)
@@ -202,6 +232,7 @@ def run_slate_from_settings(
             date_start=date_start,
             date_stop=date_stop,
             dry_run=dry_run,
+            today=slate_today,
         )
     finally:
         close = getattr(resolved_provider, "close", None)
