@@ -21,6 +21,7 @@ from typing import Iterable
 
 from markets.discovery import DiscoveredMarket
 from markets.models import ContractOutcome, MarketMatchMapping
+from markets.props import annotate_prop_mapping
 
 _ONE_X_TWO_TYPES = frozenset({"team_win", "draw"})
 
@@ -108,13 +109,14 @@ def resolve_market(
         note = None
         if market.contract_type in _ONE_X_TWO_TYPES and outcome is None:
             note = "mapped match but ambiguous home/away contract side"
-        return _mapping(
+        mapping = _mapping(
             market,
             "mapped",
             match_id=match.id,
             contract_outcome=outcome,
             note=note,
         )
+        return annotate_prop_mapping(mapping, market)
     if len(evidenced) > 1:
         return _mapping(
             market,

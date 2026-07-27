@@ -134,6 +134,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="include full paper report payload",
     )
 
+    research_entry = sub.add_parser(
+        "research-entry",
+        help="M7-R1 entry-timing sweep on archive paper path (no live orders)",
+    )
+    research_entry.add_argument("--model-version", required=True)
+
+    research_exit = sub.add_parser(
+        "research-exit",
+        help="M7-R4 exit vs hold sweep on archive paper path (no live orders)",
+    )
+    research_exit.add_argument("--model-version", required=True)
+
     execute = sub.add_parser(
         "execute",
         help=(
@@ -209,6 +221,10 @@ def _dispatch(
         return _run_edges(args, settings, markets, signals)
     if args.command == "paper":
         return _run_paper(args, settings, markets, signals)
+    if args.command == "research-entry":
+        return _run_research_entry(args, settings, markets, signals)
+    if args.command == "research-exit":
+        return _run_research_exit(args, settings, markets, signals)
     if args.command == "execute":
         return _run_execute(
             args, settings, markets, signals, kalshi_client=kalshi_client
@@ -311,12 +327,18 @@ def _run_board(
 
     match_meta = _match_display_meta(markets)
     mappings = markets.load_mapped_1x2_mappings()
+    prop_mappings = markets.load_mapped_prop_mappings()
     mappings_by_match: dict[str, list[MarketMatchMapping]] = defaultdict(list)
     for mapping in mappings:
         if mapping.match_id:
             mappings_by_match[mapping.match_id].append(mapping)
+    props_by_match: dict[str, list[MarketMatchMapping]] = defaultdict(list)
+    for mapping in prop_mappings:
+        if mapping.match_id:
+            props_by_match[mapping.match_id].append(mapping)
 
     policy = EntryPolicy.from_settings(settings)
+    poisson = _fit_poisson_for_props(markets)
     board_rows: list[BoardRow] = []
     for prediction in sorted(predictions, key=lambda p: (p.kickoff_at, p.match_id)):
         meta = match_meta.get(prediction.match_id, {})
@@ -344,96 +366,59 @@ def _run_board(
                     reason="no_mapped_1x2_market",
                 )
             )
-            continue
+        else:
+            for mapping in sorted(
+                match_mappings, key=lambda m: m.contract_outcome or ""
+            ):
+                board_rows.append(
+                    _board_row_1x2(
+                        prediction=prediction,
+                        mapping=mapping,
+                        markets=markets,
+                        settings=settings,
+                        policy=policy,
+                        home=home,
+                        away=away,
+                        kickoff=kickoff,
+                    )
+                )
 
-        for mapping in sorted(match_mappings, key=lambda m: m.contract_outcome or ""):
-            snaps = markets.load_snapshots_for_ticker(mapping.market_ticker)
-            snapshot = latest_prekickoff_snapshot(
-                snaps, kickoff_at=prediction.kickoff_at
+        # M7-R2: BTTS + main total (or explicit unmapped/unavailable).
+        board_rows.extend(
+            _board_rows_props(
+                prediction=prediction,
+                prop_mappings=props_by_match.get(prediction.match_id, []),
+                markets=markets,
+                settings=settings,
+                policy=policy,
+                poisson=poisson,
+                home=home,
+                away=away,
+                kickoff=kickoff,
             )
-            uncertainty = (
-                prediction.uncertainty_for(mapping.contract_outcome)  # type: ignore[arg-type]
-                if mapping.contract_outcome
-                else None
-            ) or settings.signal_uncertainty_margin
-            if snapshot is None:
-                board_rows.append(
-                    BoardRow(
-                        match_id=prediction.match_id,
-                        home_team=home,
-                        away_team=away,
-                        kickoff_at=kickoff,
-                        contract_outcome=mapping.contract_outcome or "—",
-                        market_ticker=mapping.market_ticker,
-                        p_home=prediction.p_home,
-                        p_draw=prediction.p_draw,
-                        p_away=prediction.p_away,
-                        model_probability=(
-                            prediction.probability_for(mapping.contract_outcome)
-                            if mapping.contract_outcome
-                            else None
-                        ),
-                        break_even=None,
-                        edge=None,
-                        conservative_edge=None,
-                        decision="PASS",
-                        reason="no_prekickoff_quote",
-                    )
-                )
-                continue
-            try:
-                edge = compute_board_edge(
-                    prediction=prediction,
-                    mapping=mapping,
-                    snapshot=snapshot,
-                    uncertainty=float(uncertainty),
-                )
-            except EdgeComputationError as exc:
-                board_rows.append(
-                    BoardRow(
-                        match_id=prediction.match_id,
-                        home_team=home,
-                        away_team=away,
-                        kickoff_at=kickoff,
-                        contract_outcome=mapping.contract_outcome or "—",
-                        market_ticker=mapping.market_ticker,
-                        p_home=prediction.p_home,
-                        p_draw=prediction.p_draw,
-                        p_away=prediction.p_away,
-                        model_probability=None,
-                        break_even=None,
-                        edge=None,
-                        conservative_edge=None,
-                        decision="PASS",
-                        reason=f"edge_error:{type(exc).__name__}",
-                    )
-                )
-                continue
-            signal = policy.evaluate(edge)
-            board_rows.append(
-                BoardRow(
-                    match_id=prediction.match_id,
-                    home_team=home,
-                    away_team=away,
-                    kickoff_at=kickoff,
-                    contract_outcome=edge.contract_outcome,
-                    market_ticker=edge.market_ticker,
-                    p_home=prediction.p_home,
-                    p_draw=prediction.p_draw,
-                    p_away=prediction.p_away,
-                    model_probability=edge.model_probability,
-                    break_even=float(edge.break_even_probability),
-                    edge=edge.edge,
-                    conservative_edge=edge.conservative_edge,
-                    decision="BUY" if signal.should_enter else "PASS",
-                    reason=signal.reason,
-                )
-            )
+        )
 
     buy_count = sum(1 for row in board_rows if row.decision == "BUY")
     csv_path = None
     if args.csv:
         csv_path = write_board_csv(board_rows, args.csv)
+
+    from markets.props import summarize_prop_mapping_coverage
+
+    # Coverage over all persisted mappings (includes unmapped BTTS/TOTAL).
+    all_mapping_rows = [
+        MarketMatchMapping(
+            market_ticker=str(row["market_ticker"]),
+            mapping_status=row.get("mapping_status") or "unmapped",  # type: ignore[arg-type]
+            series_ticker=row.get("series_ticker"),
+            match_id=str(row["match_id"]) if row.get("match_id") else None,
+            contract_type=row.get("contract_type"),
+            contract_outcome=row.get("contract_outcome"),
+            mapping_note=row.get("mapping_note"),
+        )
+        for row in markets.load_mappings()
+        if row.get("mapping_status") in {"mapped", "unmapped", "ambiguous"}
+    ]
 
     payload: dict[str, Any] = {
         "status": "ok",
@@ -445,6 +430,7 @@ def _run_board(
         "entry_policy": policy.to_payload(),
         "live_orders": False,
         "note": "BUY is an EntryPolicy indicator only — not a trade command.",
+        "prop_coverage": summarize_prop_mapping_coverage(all_mapping_rows),
         "board": [row.to_dict() for row in board_rows],
     }
     if csv_path is not None:
@@ -556,42 +542,13 @@ def _run_paper(
     markets: MarketRepository,
     signals: SignalRepository,
 ) -> dict[str, Any]:
-    mappings = markets.load_mapped_1x2_mappings()
-    prediction_rows = signals.load_predictions(model_version=args.model_version)
-    predictions = [_prediction_from_row(row) for row in prediction_rows]
-    match_rows = markets.load_matches()
-    matches_by_id = {
-        row.id: MatchRecord(
-            id=row.id,
-            season=row.kickoff_at.year,
-            kickoff_at=row.kickoff_at,
-            home_team_id=row.home_team_id,
-            away_team_id=row.away_team_id,
-            status=row.status,
-            home_score=None,
-            away_score=None,
-        )
-        for row in match_rows
-    }
-    # Prefer finished scores from a fuller match load when available.
-    try:
-        for finished in BacktestRepository(markets._client).load_finished_matches():
-            matches_by_id[finished.id] = finished
-    except Exception:
-        pass
-
-    snapshots_by_ticker: dict[str, list] = defaultdict(list)
-    for mapping in mappings:
-        snapshots_by_ticker[mapping.market_ticker] = markets.load_snapshots_for_ticker(
-            mapping.market_ticker
-        )
-
+    ctx = _load_paper_context(args.model_version, markets, signals)
     config = PaperConfig.from_settings(settings)
     result = PaperSimulator(config).run(
-        predictions=predictions,
-        mappings=mappings,
-        snapshots_by_ticker=dict(snapshots_by_ticker),
-        matches_by_id=matches_by_id,
+        predictions=ctx["predictions"],
+        mappings=ctx["mappings"],
+        snapshots_by_ticker=ctx["snapshots_by_ticker"],
+        matches_by_id=ctx["matches_by_id"],
     )
     if args.persist:
         signals.append_paper_result(result.positions, result.fills)
@@ -611,6 +568,7 @@ def _run_paper(
         "roi": report.roi,
         "exit_vs_hold_pnl_delta": report.exit_vs_hold_pnl_delta,
         "notes": report.notes,
+        "timing": config.timing.to_payload(),
         "owner_blockers": [
             "meaningful live/paper evaluation window undefined in SPEC.md",
             "trade size / fill assumptions use conservative settings defaults",
@@ -620,6 +578,401 @@ def _run_paper(
     if args.report:
         payload["report"] = report.to_payload()
     return payload
+
+
+def _run_research_entry(
+    args: argparse.Namespace,
+    settings: Settings,
+    markets: MarketRepository,
+    signals: SignalRepository,
+) -> dict[str, Any]:
+    from signals.research import recommend_entry_window, sweep_entry_timing
+
+    ctx = _load_paper_context(args.model_version, markets, signals)
+    rows = sweep_entry_timing(
+        predictions=ctx["predictions"],
+        mappings=ctx["mappings"],
+        snapshots_by_ticker=ctx["snapshots_by_ticker"],
+        matches_by_id=ctx["matches_by_id"],
+        entry=EntryPolicy.from_settings(settings),
+        exit_policy=PaperConfig.from_settings(settings).exit,
+        contracts_per_trade=settings.paper_contracts_per_trade,
+        min_ask_depth=settings.paper_min_ask_depth,
+    )
+    return {
+        "status": "ok",
+        "command": "research-entry",
+        "model_version": args.model_version,
+        "live_orders": False,
+        "sweep": [row.to_payload() for row in rows],
+        "recommendation": recommend_entry_window(rows),
+        "note": "M7-R1 research only — see docs/m7_r1_entry_timing.md",
+    }
+
+
+def _run_research_exit(
+    args: argparse.Namespace,
+    settings: Settings,
+    markets: MarketRepository,
+    signals: SignalRepository,
+) -> dict[str, Any]:
+    from signals.research import sweep_exit_policy
+    from signals.timing import EntryTimingPolicy
+
+    ctx = _load_paper_context(args.model_version, markets, signals)
+    timing = EntryTimingPolicy.from_settings(settings)
+    rows = sweep_exit_policy(
+        predictions=ctx["predictions"],
+        mappings=ctx["mappings"],
+        snapshots_by_ticker=ctx["snapshots_by_ticker"],
+        matches_by_id=ctx["matches_by_id"],
+        entry=EntryPolicy.from_settings(settings),
+        timing=timing,
+        uncertainty_margin=settings.signal_uncertainty_margin,
+        contracts_per_trade=settings.paper_contracts_per_trade,
+        min_ask_depth=settings.paper_min_ask_depth,
+    )
+    return {
+        "status": "ok",
+        "command": "research-exit",
+        "model_version": args.model_version,
+        "live_orders": False,
+        "sweep": [row.to_payload() for row in rows],
+        "note": "M7-R4 research only — see docs/m7_r4_exit_policy.md",
+    }
+
+
+def _load_paper_context(
+    model_version: str,
+    markets: MarketRepository,
+    signals: SignalRepository,
+) -> dict[str, Any]:
+    mappings = markets.load_mapped_1x2_mappings()
+    prediction_rows = signals.load_predictions(model_version=model_version)
+    predictions = [_prediction_from_row(row) for row in prediction_rows]
+    match_rows = markets.load_matches()
+    matches_by_id = {
+        row.id: MatchRecord(
+            id=row.id,
+            season=row.kickoff_at.year,
+            kickoff_at=row.kickoff_at,
+            home_team_id=row.home_team_id,
+            away_team_id=row.away_team_id,
+            status=row.status,
+            home_score=None,
+            away_score=None,
+        )
+        for row in match_rows
+    }
+    try:
+        for finished in BacktestRepository(markets._client).load_finished_matches():
+            matches_by_id[finished.id] = finished
+    except Exception:
+        pass
+
+    snapshots_by_ticker: dict[str, list] = defaultdict(list)
+    for mapping in mappings:
+        snapshots_by_ticker[mapping.market_ticker] = markets.load_snapshots_for_ticker(
+            mapping.market_ticker
+        )
+    return {
+        "mappings": mappings,
+        "predictions": predictions,
+        "matches_by_id": matches_by_id,
+        "snapshots_by_ticker": dict(snapshots_by_ticker),
+    }
+
+
+def _board_row_1x2(
+    *,
+    prediction: Prediction,
+    mapping: MarketMatchMapping,
+    markets: MarketRepository,
+    settings: Settings,
+    policy: EntryPolicy,
+    home: str,
+    away: str,
+    kickoff: str,
+) -> BoardRow:
+    snaps = markets.load_snapshots_for_ticker(mapping.market_ticker)
+    snapshot = latest_prekickoff_snapshot(snaps, kickoff_at=prediction.kickoff_at)
+    uncertainty = (
+        prediction.uncertainty_for(mapping.contract_outcome)  # type: ignore[arg-type]
+        if mapping.contract_outcome
+        else None
+    ) or settings.signal_uncertainty_margin
+    if snapshot is None:
+        return BoardRow(
+            match_id=prediction.match_id,
+            home_team=home,
+            away_team=away,
+            kickoff_at=kickoff,
+            contract_outcome=mapping.contract_outcome or "—",
+            market_ticker=mapping.market_ticker,
+            p_home=prediction.p_home,
+            p_draw=prediction.p_draw,
+            p_away=prediction.p_away,
+            model_probability=(
+                prediction.probability_for(mapping.contract_outcome)
+                if mapping.contract_outcome
+                else None
+            ),
+            break_even=None,
+            edge=None,
+            conservative_edge=None,
+            decision="PASS",
+            reason="no_prekickoff_quote",
+        )
+    try:
+        edge = compute_board_edge(
+            prediction=prediction,
+            mapping=mapping,
+            snapshot=snapshot,
+            uncertainty=float(uncertainty),
+        )
+    except EdgeComputationError as exc:
+        return BoardRow(
+            match_id=prediction.match_id,
+            home_team=home,
+            away_team=away,
+            kickoff_at=kickoff,
+            contract_outcome=mapping.contract_outcome or "—",
+            market_ticker=mapping.market_ticker,
+            p_home=prediction.p_home,
+            p_draw=prediction.p_draw,
+            p_away=prediction.p_away,
+            model_probability=None,
+            break_even=None,
+            edge=None,
+            conservative_edge=None,
+            decision="PASS",
+            reason=f"edge_error:{type(exc).__name__}",
+        )
+    signal = policy.evaluate(edge)
+    return BoardRow(
+        match_id=prediction.match_id,
+        home_team=home,
+        away_team=away,
+        kickoff_at=kickoff,
+        contract_outcome=edge.contract_outcome,
+        market_ticker=edge.market_ticker,
+        p_home=prediction.p_home,
+        p_draw=prediction.p_draw,
+        p_away=prediction.p_away,
+        model_probability=edge.model_probability,
+        break_even=float(edge.break_even_probability),
+        edge=edge.edge,
+        conservative_edge=edge.conservative_edge,
+        decision="BUY" if signal.should_enter else "PASS",
+        reason=signal.reason,
+    )
+
+
+def _board_rows_props(
+    *,
+    prediction: Prediction,
+    prop_mappings: list[MarketMatchMapping],
+    markets: MarketRepository,
+    settings: Settings,
+    policy: EntryPolicy,
+    poisson: Any,
+    home: str,
+    away: str,
+    kickoff: str,
+) -> list[BoardRow]:
+    from markets.props import prop_from_mapping
+    from signals.props_edge import compute_prop_edge, evaluate_prop_entry
+
+    rows: list[BoardRow] = []
+    present_labels = {
+        (prop_from_mapping(m).label if prop_from_mapping(m) else "")
+        for m in prop_mappings
+    }
+    for required, reason in (
+        ("btts", "unmapped_btts"),
+        ("over_2.5", "unmapped_main_total"),
+    ):
+        if required not in present_labels:
+            rows.append(
+                BoardRow(
+                    match_id=prediction.match_id,
+                    home_team=home,
+                    away_team=away,
+                    kickoff_at=kickoff,
+                    contract_outcome=required,
+                    market_ticker="",
+                    p_home=prediction.p_home,
+                    p_draw=prediction.p_draw,
+                    p_away=prediction.p_away,
+                    model_probability=None,
+                    break_even=None,
+                    edge=None,
+                    conservative_edge=None,
+                    decision="PASS",
+                    reason=reason,
+                )
+            )
+
+    if poisson is None:
+        for mapping in prop_mappings:
+            prop = prop_from_mapping(mapping)
+            rows.append(
+                BoardRow(
+                    match_id=prediction.match_id,
+                    home_team=home,
+                    away_team=away,
+                    kickoff_at=kickoff,
+                    contract_outcome=prop.label if prop else "prop",
+                    market_ticker=mapping.market_ticker,
+                    p_home=prediction.p_home,
+                    p_draw=prediction.p_draw,
+                    p_away=prediction.p_away,
+                    model_probability=None,
+                    break_even=None,
+                    edge=None,
+                    conservative_edge=None,
+                    decision="PASS",
+                    reason="prop_model_unavailable",
+                )
+            )
+        return rows
+
+    match_row = _match_record_for_id(markets, prediction.match_id)
+    if match_row is None:
+        for mapping in prop_mappings:
+            prop = prop_from_mapping(mapping)
+            rows.append(
+                BoardRow(
+                    match_id=prediction.match_id,
+                    home_team=home,
+                    away_team=away,
+                    kickoff_at=kickoff,
+                    contract_outcome=prop.label if prop else "prop",
+                    market_ticker=mapping.market_ticker,
+                    p_home=prediction.p_home,
+                    p_draw=prediction.p_draw,
+                    p_away=prediction.p_away,
+                    model_probability=None,
+                    break_even=None,
+                    edge=None,
+                    conservative_edge=None,
+                    decision="PASS",
+                    reason="prop_match_unavailable",
+                )
+            )
+        return rows
+
+    for mapping in sorted(prop_mappings, key=lambda m: m.market_ticker):
+        prop = prop_from_mapping(mapping)
+        label = prop.label if prop else "prop"
+        snaps = markets.load_snapshots_for_ticker(mapping.market_ticker)
+        snapshot = latest_prekickoff_snapshot(
+            snaps, kickoff_at=prediction.kickoff_at
+        )
+        if snapshot is None:
+            rows.append(
+                BoardRow(
+                    match_id=prediction.match_id,
+                    home_team=home,
+                    away_team=away,
+                    kickoff_at=kickoff,
+                    contract_outcome=label,
+                    market_ticker=mapping.market_ticker,
+                    p_home=prediction.p_home,
+                    p_draw=prediction.p_draw,
+                    p_away=prediction.p_away,
+                    model_probability=None,
+                    break_even=None,
+                    edge=None,
+                    conservative_edge=None,
+                    decision="PASS",
+                    reason="no_prekickoff_quote",
+                )
+            )
+            continue
+        try:
+            edge = compute_prop_edge(
+                model=poisson,
+                match=match_row,
+                mapping=mapping,
+                snapshot=snapshot,
+                uncertainty=settings.signal_uncertainty_margin,
+            )
+        except EdgeComputationError as exc:
+            rows.append(
+                BoardRow(
+                    match_id=prediction.match_id,
+                    home_team=home,
+                    away_team=away,
+                    kickoff_at=kickoff,
+                    contract_outcome=label,
+                    market_ticker=mapping.market_ticker,
+                    p_home=prediction.p_home,
+                    p_draw=prediction.p_draw,
+                    p_away=prediction.p_away,
+                    model_probability=None,
+                    break_even=None,
+                    edge=None,
+                    conservative_edge=None,
+                    decision="PASS",
+                    reason=f"prop_edge_error:{type(exc).__name__}",
+                )
+            )
+            continue
+        signal = evaluate_prop_entry(edge, policy)
+        rows.append(
+            BoardRow(
+                match_id=prediction.match_id,
+                home_team=home,
+                away_team=away,
+                kickoff_at=kickoff,
+                contract_outcome=edge.prop_label,
+                market_ticker=edge.market_ticker,
+                p_home=prediction.p_home,
+                p_draw=prediction.p_draw,
+                p_away=prediction.p_away,
+                model_probability=edge.model_probability,
+                break_even=float(edge.break_even_probability),
+                edge=edge.edge,
+                conservative_edge=edge.conservative_edge,
+                decision="BUY" if signal.should_enter else "PASS",
+                reason=signal.reason,
+            )
+        )
+    return rows
+
+
+def _fit_poisson_for_props(markets: MarketRepository) -> Any:
+    try:
+        from models.poisson import PoissonModel
+
+        finished = BacktestRepository(markets._client).load_finished_matches()
+        if len(finished) < 30:
+            return None
+        model = PoissonModel()
+        model.fit(finished)
+        return model
+    except Exception:
+        return None
+
+
+def _match_record_for_id(
+    markets: MarketRepository, match_id: str
+) -> MatchRecord | None:
+    for row in markets.load_matches():
+        if row.id != match_id:
+            continue
+        return MatchRecord(
+            id=row.id,
+            season=row.kickoff_at.year,
+            kickoff_at=row.kickoff_at,
+            home_team_id=row.home_team_id,
+            away_team_id=row.away_team_id,
+            status=row.status,
+            home_score=None,
+            away_score=None,
+        )
+    return None
 
 
 def _run_execute(

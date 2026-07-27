@@ -25,6 +25,8 @@ from settings import Settings, load_settings
 
 # Per-match 1X2 series used by the prediction board (see PLAN.md § Kalshi).
 _GAME_SERIES_TICKER = "KXMLSGAME"
+_PROP_SERIES_TICKERS = frozenset({"KXMLSBTTS", "KXMLSTOTAL"})
+_SETTLED_SERIES_TICKERS = frozenset({_GAME_SERIES_TICKER}) | _PROP_SERIES_TICKERS
 _ONE_X_TWO_TYPES = frozenset({"team_win", "draw"})
 _GAME_INVENTORY_STATUSES = ("unopened", "open", "settled")
 _SETTLED_MAP_STATUSES = ("settled",)
@@ -84,8 +86,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "map-settled",
         help=(
-            "discover settled KXMLSGAME 1X2 markets and persist mappings "
-            "(default status=settled only)"
+            "discover settled KXMLSGAME 1X2 + KXMLSBTTS + KXMLSTOTAL markets "
+            "and persist mappings (default status=settled only)"
         ),
     )
 
@@ -251,7 +253,9 @@ def _run_map_active(settings: Settings) -> dict[str, Any]:
 
 
 def _run_map_settled(settings: Settings) -> dict[str, Any]:
-    """Map settled KXMLSGAME markets only (not closed; not BTTS/totals series)."""
+    """Map settled KXMLSGAME 1X2 plus BTTS/totals (spreads still out of scope)."""
+    from markets.props import summarize_prop_mapping_coverage
+
     repository = _repository(settings)
     with _kalshi_client(settings) as client:
         discovered = discover_mls_markets(client, statuses=_SETTLED_MAP_STATUSES)
@@ -263,8 +267,13 @@ def _run_map_settled(settings: Settings) -> dict[str, Any]:
     markets = [
         market
         for market in discovered
-        if market.series_ticker == _GAME_SERIES_TICKER
-        and market.contract_type in _ONE_X_TWO_TYPES
+        if (
+            (
+                market.series_ticker == _GAME_SERIES_TICKER
+                and market.contract_type in _ONE_X_TWO_TYPES
+            )
+            or market.series_ticker in _PROP_SERIES_TICKERS
+        )
     ]
     mappings = resolve_markets(
         markets,
@@ -278,7 +287,8 @@ def _run_map_settled(settings: Settings) -> dict[str, Any]:
         game_series_inventory=game_inventory,
     )
     summary["status_filter"] = list(_SETTLED_MAP_STATUSES)
-    summary["series_filter"] = _GAME_SERIES_TICKER
+    summary["series_filter"] = sorted(_SETTLED_SERIES_TICKERS)
+    summary["prop_coverage"] = summarize_prop_mapping_coverage(mappings)
     return summary
 
 

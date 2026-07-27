@@ -398,12 +398,17 @@ Goal: live Kalshi order placement with risk limits and kill switches.
 
 ### M7 research *(phases C–E — before order placement)*
 
-- [ ] **M7-R1** Entry-timing sweep research: compare hours-to-kickoff entry
+- [x] **M7-R1** Entry-timing sweep research: compare hours-to-kickoff entry
   windows vs always-enter-at-T / first-signal-after-threshold on the archive
   (and live window when available). *Depends:* M6.5-3 (or live mapped
   paper). *Exit:* short written note with recommended default window(s) and
   sensitivity; feeds `SPEC.md` entry policy. **No live orders.**
-- [ ] **M7-R2** Prop scoring (BTTS + main totals) + map/edge: derive BTTS and
+  *Done (2026-07-26, `cursor/m7-research-r1-r4`):*
+  `EntryTimingPolicy` + paper filter; CLI
+  `python -m signals research-entry`; note
+  `docs/m7_r1_entry_timing.md`; SPEC §1.1 provisional (runtime unbounded;
+  propose 0–24h; research-best 0–6h on n≈6). Owner sign-off still open.
+- [x] **M7-R2** Prop scoring (BTTS + main totals) + map/edge: derive BTTS and
   main over/under probabilities from the same Poisson (or DC) goal matrix
   used for 1X2; map `KXMLSBTTS` / main `KXMLSTOTAL` contracts; compute
   fee-adjusted edge with the same calibration discipline. *Depends:* M3
@@ -412,17 +417,30 @@ Goal: live Kalshi order placement with risk limits and kill switches.
   board/paper can show edge for at least one BTTS and one main total per
   mapped event (or explicit “unmapped/unavailable”). Spreads out of scope
   for this task. **No live orders.**
-- [ ] **M7-R3** Market-family prioritization memo / owner pick: written
+  *Done (2026-07-26, `cursor/m7-research-r1-r4`):*
+  `PoissonModel.predict_btts` / `predict_total`; `markets/props.py` line
+  parse + main=2.5; mapping notes `prop:*`; board prop rows or explicit
+  unmapped; `map-settled` includes BTTS/TOTAL. Schema: props **not** in
+  `contract_outcome` / paper ledger pending owner — board in-memory only.
+- [x] **M7-R3** Market-family prioritization memo / owner pick: written
   recommendation — **v1** `KXMLSGAME` 1X2 only; **v1.5** BTTS + main totals;
   spreads later; skip season-long CUP/EAST/WEST/JOIN for match betting.
   *Depends:* M4 discovery + M7-R2 evidence (or “insufficient data” call).
   *Exit:* owner checkmark on v1 / v1.5 scope in `SPEC.md` or TASKS open
   items. **No code required beyond the memo unless owner asks.**
-- [ ] **M7-R4** Exit policy evaluation on archive: run protect-profit /
+  *Done (memo):* `docs/m7_r3_market_families.md` + SPEC §3 checkboxes.
+  Recommends **v1** for first live; v1.5 engineering warm. **Owner
+  checkmark still required.**
+- [x] **M7-R4** Exit policy evaluation on archive: run protect-profit /
   edge-evaporated policies vs hold-to-settlement on archived candles;
   document whether exits improve realized paper P&L (extends M5-3 verify).
   *Depends:* M6.5-3. *Exit:* numbers + recommendation for SPEC exit
   floors / profit-lock; honesty about candle proxy limits. **No live orders.**
+  *Done (2026-07-26, `cursor/m7-research-r1-r4`):*
+  `force_hold` on `ExitPolicy`; CLI `python -m signals research-exit`;
+  note `docs/m7_r4_exit_policy.md`; defaults beat hold by +0.15 on 8
+  trades. SPEC §1.2 keeps floor=0 / lock=0.05 provisional. Owner
+  accept/defer still open.
 
 ### M7 execution *(phase F — last)*
 
@@ -510,11 +528,17 @@ Goal: live Kalshi order placement with risk limits and kill switches.
   defaults; live execution cannot until M7-0.
 - **Owner decisions still open (betting / M7 gates):**
   1. Does settled candle archive alone satisfy M6 exit for M7 gating?
-  2. Entry edge / uncertainty / timing windows (`SPEC.md` after M7-R1).
-  3. Exit floors / profit-lock (`SPEC.md` after M7-R4).
-  4. v1 vs v1.5 market families (1X2 only vs + BTTS/main totals) — M7-R3.
+  2. Entry edge / uncertainty / timing windows — M7-R1 research in
+     `docs/m7_r1_entry_timing.md` + SPEC §1.1; **owner pick** unbounded vs
+     0–24h vs 0–6h still open.
+  3. Exit floors / profit-lock — M7-R4 research in
+     `docs/m7_r4_exit_policy.md` + SPEC §1.2; **owner accept/defer** open.
+  4. v1 vs v1.5 market families — memo `docs/m7_r3_market_families.md` +
+     SPEC §3 checkboxes; **owner checkmark** still open.
   5. Bankroll / risk limits / kill triggers — M7-1.
   6. Meaningful paper window definition + go/no-go numeric thresholds.
+  7. Expand DB `contract_outcome` (or parallel prop ledger) before v1.5
+     paper/live persistence — recorded in SPEC §3 technical decisions.
 - **M5 defaults (2026-07-17):** until SPEC defines policy —
   `signal_min_entry_edge=0.03`, `signal_uncertainty_margin=0.02`,
   `signal_exit_edge_floor=0.0`, `signal_profit_lock_dollars=0.05`,

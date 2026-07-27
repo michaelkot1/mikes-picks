@@ -126,6 +126,37 @@ class MarketRepository:
             )
         return mappings
 
+    def load_mapped_prop_mappings(self) -> list[MarketMatchMapping]:
+        """Mapped BTTS / total markets (contract_outcome typically null)."""
+        from markets.props import select_prop_mappings_for_board
+
+        mappings: list[MarketMatchMapping] = []
+        for row in self.load_mappings():
+            if row.get("mapping_status") != "mapped" or not row.get("match_id"):
+                continue
+            contract_type = row.get("contract_type")
+            series = row.get("series_ticker")
+            if contract_type not in {"btts", "total"} and series not in {
+                "KXMLSBTTS",
+                "KXMLSTOTAL",
+            }:
+                continue
+            mappings.append(
+                MarketMatchMapping(
+                    market_ticker=str(row["market_ticker"]),
+                    mapping_status="mapped",
+                    series_ticker=series,
+                    match_id=str(row["match_id"]),
+                    contract_type=contract_type,
+                    contract_outcome=None,
+                    candidate_match_ids=tuple(
+                        str(value) for value in (row.get("candidate_match_ids") or [])
+                    ),
+                    mapping_note=row.get("mapping_note"),
+                )
+            )
+        return select_prop_mappings_for_board(mappings)
+
     def load_snapshots_for_ticker(self, market_ticker: str) -> list[MarketSnapshot]:
         rows = self._paginate(
             "market_snapshots",

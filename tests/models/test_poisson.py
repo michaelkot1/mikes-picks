@@ -80,6 +80,32 @@ def test_equal_rates_give_symmetric_home_away_probabilities() -> None:
     assert sum(probs) == pytest.approx(1.0)
 
 
+def test_btts_and_total_from_joint_matrix() -> None:
+    model = PoissonModel()
+    model.fit(goal_hierarchy_series(4))
+
+    # Hand check: independent Poissons → P(BTTS) = 1 - P(H=0) - P(A=0) + P(H=A=0)
+    lh, la = 1.2, 1.0
+    import math
+
+    p_h0 = math.exp(-lh)
+    p_a0 = math.exp(-la)
+    expected_btts = 1.0 - p_h0 - p_a0 + p_h0 * p_a0
+    # Truncation renormalizes slightly; allow a small gap.
+    assert model.rates_to_btts(lh, la) == pytest.approx(expected_btts, abs=0.02)
+
+    # Over 2.5 should be between over 1.5 and over 3.5.
+    over_15 = model.rates_to_total_over(lh, la, 1.5)
+    over_25 = model.rates_to_total_over(lh, la, 2.5)
+    over_35 = model.rates_to_total_over(lh, la, 3.5)
+    assert over_15 > over_25 > over_35
+    assert 0.0 < over_25 < 1.0
+
+    m = match("prop", 200, "A", "B", None)
+    assert 0.0 < model.predict_btts(m) < 1.0
+    assert 0.0 < model.predict_total(m, 2.5) < 1.0
+
+
 def test_unseen_teams_fall_back_to_neutral_strengths() -> None:
     model = PoissonModel()
     model.fit(goal_hierarchy_series(2))

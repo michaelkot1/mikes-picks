@@ -215,6 +215,35 @@ def test_entry_requires_conservative_edge_threshold() -> None:
     assert strict.evaluate(edge).should_enter is False
 
 
+def test_force_hold_disables_early_exits() -> None:
+    from signals.models import PositionState
+
+    position = PositionState(
+        trade_key="t-hold",
+        match_id="match-1",
+        market_ticker="KXMLSGAME-25JUL19SEAPOR-SEA",
+        contract_outcome="home",
+        model_version="test-model-v1",
+        contracts=1,
+        entry_observed_at=T0,
+        entry_price=Decimal("0.50"),
+        entry_fee=Decimal("0.02"),
+        entry_break_even=Decimal("0.52"),
+        entry_model_probability=0.60,
+        entry_conservative_edge=0.06,
+        kickoff_at=KICKOFF,
+    )
+    policy = ExitPolicy(
+        exit_edge_floor=0.0,
+        profit_lock_dollars=0.05,
+        uncertainty_margin=0.02,
+        force_hold=True,
+    )
+    snap = _snapshot(T1, yes_ask=Decimal("0.55"), yes_bid=Decimal("0.60"))
+    signal = policy.evaluate(position, snapshot=snap, model_probability=0.60)
+    assert signal.should_exit is False
+
+
 def test_exit_at_bid_with_both_fees_profit_lock_and_evaporated() -> None:
     position_kickoff = KICKOFF
     from signals.models import PositionState

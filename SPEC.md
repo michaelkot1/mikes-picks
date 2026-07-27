@@ -26,12 +26,38 @@ placeholders in `src/settings.py` / `.env.example`:
 | `signal_uncertainty_margin` | `0.02` | Subtracted from model prob for lower bound |
 | `signal_exit_edge_floor` | `0.0` | Exit when conservative edge ≤ floor |
 | `signal_profit_lock_dollars` | `0.05` | Exit when unrealized P&L/contract ≥ this |
+| `signal_entry_timing_mode` | `first_signal` | `first_signal` / `always_late` / `window` |
+| `signal_entry_min_hours_to_kickoff` | unset (`None`) | Lower hours-to-kickoff bound |
+| `signal_entry_max_hours_to_kickoff` | unset (`None`) | Upper hours-to-kickoff bound |
+| `signal_exit_force_hold` | `false` | Research/hold baseline (M7-R4) |
 | `paper_contracts_per_trade` | `1` | Paper size (not live size) |
 | `paper_min_ask_depth` | `1` | Reject paper fills below this ask depth |
 
+### 1.1 Entry timing (M7-R1 research → provisional)
+
+Research note: `docs/m7_r1_entry_timing.md` (archive model
+`poisson-independent-v1-archive`, 2026-07-26).
+
+- Runtime stays **unbounded** `first_signal` for baseline comparability.
+- **Proposed owner default after sign-off:** `first_signal` with
+  `signal_entry_max_hours_to_kickoff=24` (and min `0`).
+- Research-best on the thin archive sample was `[0, 6]` hours (still
+  negative P&L; n≈6). Always-late did not win.
+- **TODO (owner):** accept 0–24h, accept 0–6h, or keep unbounded.
+
+### 1.2 Exit floors / profit-lock (M7-R4 research → provisional)
+
+Research note: `docs/m7_r4_exit_policy.md`.
+
+- Keep provisional **`signal_exit_edge_floor=0.0`** and
+  **`signal_profit_lock_dollars=0.05`** — beat force-hold by **+0.15** net
+  on the 8-trade archive sample (candle proxy; hit rate 0).
+- Edge-evaporated exits drove the gain; profit-lock alone did not fire.
+- **TODO (owner):** accept these floors/lock, or defer early exits until
+  live books replace candle proxies.
+
 **TODO (owner):** numeric go/no-go thresholds and a meaningful evaluation
-window for flipping the M5 recommendation off provisional no-go. Research
-tasks M7-R1 / M7-R4 may revise entry timing and exit floors before that.
+window for flipping the M5 recommendation off provisional no-go.
 
 Cross-link: live order size uses **risk** keys below (M7-1), not
 `paper_contracts_per_trade`. Paper and live sizing stay decoupled.
@@ -100,10 +126,29 @@ model/data staleness) for the ops runbook (M7-5).
 
 ---
 
-## 3. Market families (placeholder)
+## 3. Market families (M7-R3)
 
-**TODO (owner / M7-R3):** v1 = `KXMLSGAME` 1X2 only; v1.5 = + BTTS / main
-totals. Spreads and season-long CUP/EAST/WEST/JOIN out of match-betting scope.
+Memo: `docs/m7_r3_market_families.md`. Engineering (M7-R2) can score/map
+BTTS + main totals; **trading scope is unsigned**.
+
+| Scope | Families | Status |
+| --- | --- | --- |
+| **v1** (recommended for first live) | `KXMLSGAME` home/draw/away | Default until owner picks otherwise |
+| **v1.5** | + `KXMLSBTTS` + main `KXMLSTOTAL` over **2.5** | Board/map ready; paper ledger deferred |
+| Out of scope (match betting) | Spreads; season-long CUP/EAST/WEST/JOIN | Skip |
+
+**Technical decisions (not owner product picks):**
+
+- Main total line = **2.5** (Kalshi suffix `-3`).
+- DB `contract_outcome` stays `home|draw|away` only until owner approves
+  a schema expansion; props use `mapping_note` (`prop:btts_yes` /
+  `prop:over:2.5`) and in-memory board edge.
+
+**TODO (owner checkmark — pick one):**
+
+- [ ] **v1** — 1X2 only for trading scope
+- [ ] **v1.5** — include BTTS + main totals after schema/archive prerequisites
+- [ ] **Defer** — leave provisional; revisit after prop archive paper
 
 ---
 

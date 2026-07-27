@@ -22,6 +22,7 @@ from signals.models import (
     PositionState,
     Prediction,
 )
+from signals.timing import EntryTimingPolicy
 from features.builder import MatchRecord
 
 
@@ -31,6 +32,7 @@ class PaperConfig:
     min_ask_depth: int
     entry: EntryPolicy
     exit: ExitPolicy
+    timing: EntryTimingPolicy = EntryTimingPolicy()
 
     def __post_init__(self) -> None:
         if self.contracts_per_trade < 1:
@@ -45,6 +47,7 @@ class PaperConfig:
             min_ask_depth=int(getattr(settings, "paper_min_ask_depth")),
             entry=EntryPolicy.from_settings(settings),
             exit=ExitPolicy.from_settings(settings),
+            timing=EntryTimingPolicy.from_settings(settings),
         )
 
     def to_payload(self) -> dict[str, object]:
@@ -53,6 +56,7 @@ class PaperConfig:
             "min_ask_depth": self.min_ask_depth,
             "entry": self.entry.to_payload(),
             "exit": self.exit.to_payload(),
+            "timing": self.timing.to_payload(),
         }
 
 
@@ -111,6 +115,19 @@ class PaperSimulator:
                 events.append((snap.observed_at, ticker, snap))
         events.sort(key=lambda item: (item[0], item[1]))
 
+        # Last pre-kickoff snapshot per ticker (for always_late entry timing).
+        last_prekickoff_at: dict[str, datetime] = {}
+        for observed_at, ticker, _snapshot in events:
+            mapping = mapping_by_ticker.get(ticker)
+            if mapping is None or mapping.match_id is None:
+                continue
+            match = matches_by_id.get(mapping.match_id)
+            if match is None or observed_at >= match.kickoff_at:
+                continue
+            prev = last_prekickoff_at.get(ticker)
+            if prev is None or observed_at >= prev:
+                last_prekickoff_at[ticker] = observed_at
+
         predictions_by_match = {
             (p.match_id, p.model_version): p for p in predictions
         }
@@ -168,6 +185,13 @@ class PaperSimulator:
                 result.positions.append(pos)
 
             # Entries: at most one open position per match/market.
+            is_last = last_prekickoff_at.get(ticker) == observed_at
+            if not self.config.timing.allows_entry_at(
+                observed_at=observed_at,
+                kickoff_at=match.kickoff_at,
+                is_last_prekickoff_snapshot=is_last,
+            ):
+                continue
             pred_candidates = [
                 p
                 for p in predictions

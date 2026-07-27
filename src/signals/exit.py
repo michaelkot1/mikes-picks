@@ -18,11 +18,14 @@ class ExitPolicy:
 
     Liquidation uses YES bid minus exit taker fee. Post-kickoff snapshots
     never trigger an exit — settlement handles those positions.
+
+    ``force_hold=True`` disables early exits (M7-R4 hold-to-settlement baseline).
     """
 
     exit_edge_floor: float
     profit_lock_dollars: float
     uncertainty_margin: float
+    force_hold: bool = False
 
     def __post_init__(self) -> None:
         if self.profit_lock_dollars < 0.0:
@@ -36,13 +39,15 @@ class ExitPolicy:
             exit_edge_floor=float(getattr(settings, "signal_exit_edge_floor")),
             profit_lock_dollars=float(getattr(settings, "signal_profit_lock_dollars")),
             uncertainty_margin=float(getattr(settings, "signal_uncertainty_margin")),
+            force_hold=bool(getattr(settings, "signal_exit_force_hold", False)),
         )
 
-    def to_payload(self) -> dict[str, float]:
+    def to_payload(self) -> dict[str, float | bool]:
         return {
             "exit_edge_floor": self.exit_edge_floor,
             "profit_lock_dollars": self.profit_lock_dollars,
             "uncertainty_margin": self.uncertainty_margin,
+            "force_hold": self.force_hold,
         }
 
     def evaluate(
@@ -55,6 +60,14 @@ class ExitPolicy:
     ) -> ExitSignal:
         observed = now or snapshot.observed_at
         if observed >= position.kickoff_at:
+            return ExitSignal(
+                should_exit=False,
+                reason=None,
+                liquidation_price=None,
+                exit_fee=None,
+                unrealized_pnl_per_contract=None,
+            )
+        if self.force_hold:
             return ExitSignal(
                 should_exit=False,
                 reason=None,

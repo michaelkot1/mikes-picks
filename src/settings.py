@@ -51,6 +51,26 @@ class Settings(BaseSettings):
         default=1,
         description="Reject entry fills when order_book_summary ask depth is below this",
     )
+    # M7-R1 entry timing (paper/research). None bounds = unrestricted.
+    signal_entry_timing_mode: str = Field(
+        default="first_signal",
+        description="first_signal | always_late | window (see signals.timing)",
+    )
+    signal_entry_min_hours_to_kickoff: float | None = Field(
+        default=None,
+        description="Reject entries closer to kickoff than this many hours",
+    )
+    signal_entry_max_hours_to_kickoff: float | None = Field(
+        default=None,
+        description=(
+            "Reject entries farther from kickoff than this many hours; "
+            "None = unbounded (M7-R1 research proposes 24h in SPEC)"
+        ),
+    )
+    signal_exit_force_hold: bool = Field(
+        default=False,
+        description="When true, ExitPolicy never exits early (M7-R4 hold baseline)",
+    )
 
     # M7 bankroll / risk / execution — provisional safe defaults (SPEC.md §2).
     # Not owner-signed policy; full limit enforcement is M7-3.
@@ -102,6 +122,12 @@ class Settings(BaseSettings):
             f"signal_profit_lock_dollars={self.signal_profit_lock_dollars!r}, "
             f"paper_contracts_per_trade={self.paper_contracts_per_trade!r}, "
             f"paper_min_ask_depth={self.paper_min_ask_depth!r}, "
+            f"signal_entry_timing_mode={self.signal_entry_timing_mode!r}, "
+            f"signal_entry_min_hours_to_kickoff="
+            f"{self.signal_entry_min_hours_to_kickoff!r}, "
+            f"signal_entry_max_hours_to_kickoff="
+            f"{self.signal_entry_max_hours_to_kickoff!r}, "
+            f"signal_exit_force_hold={self.signal_exit_force_hold!r}, "
             f"live_orders={self.live_orders!r}, "
             f"risk_max_contracts={self.risk_max_contracts!r}, "
             f"risk_max_notional_dollars={self.risk_max_notional_dollars!r}, "

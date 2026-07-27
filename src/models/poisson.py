@@ -99,12 +99,10 @@ class PoissonModel:
         )
 
     def rates_to_1x2(self, lambda_home: float, lambda_away: float) -> Probabilities:
-        home_pmf = _poisson_pmf(lambda_home, self._max_goals)
-        away_pmf = _poisson_pmf(lambda_away, self._max_goals)
+        matrix = self.rates_to_joint_matrix(lambda_home, lambda_away)
         p_home = p_draw = p_away = 0.0
-        for home_goals, p_h in enumerate(home_pmf):
-            for away_goals, p_a in enumerate(away_pmf):
-                joint = p_h * p_a
+        for home_goals, row in enumerate(matrix):
+            for away_goals, joint in enumerate(row):
                 if home_goals > away_goals:
                     p_home += joint
                 elif home_goals == away_goals:
@@ -115,6 +113,54 @@ class PoissonModel:
         return validate_probabilities(
             (p_home / total, p_draw / total, p_away / total)
         )
+
+    def rates_to_joint_matrix(
+        self, lambda_home: float, lambda_away: float
+    ) -> list[list[float]]:
+        """Independent Poisson joint P(home=i, away=j), truncated and renormalized."""
+        home_pmf = _poisson_pmf(lambda_home, self._max_goals)
+        away_pmf = _poisson_pmf(lambda_away, self._max_goals)
+        matrix = [
+            [p_h * p_a for p_a in away_pmf]
+            for p_h in home_pmf
+        ]
+        total = sum(sum(row) for row in matrix)
+        if total <= 0:
+            n = self._max_goals + 1
+            return [[1.0 / (n * n) for _ in range(n)] for _ in range(n)]
+        return [[cell / total for cell in row] for row in matrix]
+
+    def predict_btts(self, match: MatchRecord) -> float:
+        """P(both teams score ≥ 1) from the independent Poisson joint matrix."""
+        lambda_home, lambda_away = self.expected_goals(match)
+        return self.rates_to_btts(lambda_home, lambda_away)
+
+    def rates_to_btts(self, lambda_home: float, lambda_away: float) -> float:
+        matrix = self.rates_to_joint_matrix(lambda_home, lambda_away)
+        p_btts = 0.0
+        for home_goals, row in enumerate(matrix):
+            for away_goals, joint in enumerate(row):
+                if home_goals >= 1 and away_goals >= 1:
+                    p_btts += joint
+        return p_btts
+
+    def predict_total(self, match: MatchRecord, line: float) -> float:
+        """P(total goals > line) for an over/under line (e.g. 2.5)."""
+        lambda_home, lambda_away = self.expected_goals(match)
+        return self.rates_to_total_over(lambda_home, lambda_away, line)
+
+    def rates_to_total_over(
+        self, lambda_home: float, lambda_away: float, line: float
+    ) -> float:
+        if line < 0:
+            raise ValueError("total line must be >= 0")
+        matrix = self.rates_to_joint_matrix(lambda_home, lambda_away)
+        p_over = 0.0
+        for home_goals, row in enumerate(matrix):
+            for away_goals, joint in enumerate(row):
+                if home_goals + away_goals > line:
+                    p_over += joint
+        return p_over
 
     def _fit_strengths(
         self, finished: list[MatchRecord]
