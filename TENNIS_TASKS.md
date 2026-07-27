@@ -9,7 +9,7 @@ This vertical is **parallel to** MLS (`TASKS.md`) — do not check off
 soccer tasks here, and do not implement tennis by mutating soccer
 tables/models.
 
-**Current milestone: T-M6 — Board / buy indicator *(optional)* (T-M5 done).**
+**Current milestone: T-M7 — Gated live execution (T-M6 done).**
 
 ## T-M0 — Bootstrap
 
@@ -211,14 +211,30 @@ tables/models.
 
 ## T-M6 — Board / buy indicator *(optional)*
 
-- [ ] **T6-1** Score upcoming mapped matches with best calibrated
+- [x] **T6-1** Score upcoming mapped matches with best calibrated
   pre-match model. *Verify:* predictions upsert for scheduled matches
   only from finished-history fits.
-- [ ] **T6-2** Board CLI (table + JSON): players, start, model P,
+  → `_run_board` in `src/tennis/signals/cli.py`: fits `CareerEloModel`
+  on all finished `tennis_matches`, scores only today-scheduled mapped
+  matches, upserts via `TennisSignalRepository.upsert_predictions()`
+  when `--persist`.
+- [x] **T6-2** Board CLI (table + JSON): players, start, model P,
   market break-even, BUY/PASS via policy thresholds (indicator only).
   *Verify:* smoke command documented in this file when implemented.
-- [ ] **T6-3** Optional CSV under gitignored `data/`. *Verify:* path
+  → `python -m tennis.signals board` subcommand; human table on stderr,
+  JSON on stdout; `TennisBoardRow` + `format_board_table` in
+  `src/tennis/signals/report.py`; `compute_board_edge` in
+  `src/tennis/signals/edge.py` (relaxes `predicted_at <= observed_at`
+  for fresh-fit vs live quote). `EntryPolicy` BUY/PASS with reason.
+  **Smoke:**
+  ```
+  uv run python -m tennis.signals board --today 2026-07-27
+  uv run python -m tennis.signals board --help
+  ```
+- [x] **T6-3** Optional CSV under gitignored `data/`. *Verify:* path
   gitignored.
+  → `--csv data/boards/tennis_board_2026-07-27.csv`; `data/boards/` in
+  `.gitignore`.
 
 ## T-M7 — Gated live execution
 

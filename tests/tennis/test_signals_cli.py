@@ -1,7 +1,8 @@
-"""T5-3 / T5-4 CLI smoke: report empty/non-empty, no execute, today-only default."""
+"""T5-3/T5-4/T6 CLI smoke: report, board, edges, today-only, no execute."""
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -171,3 +172,312 @@ def test_edges_today_only_skips_other_days(capsys) -> None:
     out = capsys.readouterr().out
     assert '"today_only": true' in out or '"today_only":true' in out
     assert '"live_orders": false' in out or '"live_orders":false' in out
+
+
+# ── T6 board tests ──────────────────────────────────────────────────────
+
+
+def _seed_board_fixture(client: FakeTennisSupabaseClient) -> None:
+    """Seed finished history + scheduled today match + mapping + snapshot."""
+    for i in range(5):
+        client.tables["tennis_matches"].append(
+            {
+                "id": f"finished-{i}",
+                "scheduled_start_at": f"2026-07-{10 + i}T18:00:00Z",
+                "player_a_id": "player-x",
+                "player_b_id": "player-y",
+                "status": "finished",
+                "season": 2026,
+                "surface": "hard",
+                "winner_player_id": "player-x" if i % 2 == 0 else "player-y",
+                "is_retirement": False,
+                "is_walkover": False,
+            }
+        )
+    client.tables["tennis_matches"].append(
+        {
+            "id": "match-today-board",
+            "scheduled_start_at": "2026-07-19T19:30:00Z",
+            "player_a_id": "player-x",
+            "player_b_id": "player-y",
+            "status": "scheduled",
+            "season": 2026,
+            "surface": "hard",
+            "winner_player_id": None,
+            "is_retirement": False,
+            "is_walkover": False,
+        }
+    )
+    client.tables["tennis_player_aliases"].append(
+        {"player_id": "player-x", "name": "Player X", "source_provider": "kalshi"}
+    )
+    client.tables["tennis_player_aliases"].append(
+        {"player_id": "player-y", "name": "Player Y", "source_provider": "kalshi"}
+    )
+    client.tables["tennis_market_match_mappings"].append(
+        {
+            "market_ticker": "KXATPMATCH-26JUL19ABCD-A",
+            "mapping_status": "mapped",
+            "match_id": "match-today-board",
+            "contract_type": "match_winner",
+            "contract_outcome": "player_a",
+            "candidate_match_ids": [],
+        }
+    )
+    client.tables["tennis_market_snapshots"].append(
+        {
+            "market_ticker": "KXATPMATCH-26JUL19ABCD-A",
+            "match_id": "match-today-board",
+            "period_start_at": "2026-07-19T15:00:00Z",
+            "period_end_at": "2026-07-19T15:00:00Z",
+            "observed_at": "2026-07-19T15:00:00Z",
+            "interval_minutes": 0,
+            "yes_ask": "0.45",
+            "yes_bid": "0.43",
+            "volume": "0",
+            "open_interest": "0",
+            "raw_payload": {},
+            "source_provider": "kalshi",
+        }
+    )
+
+
+def test_board_subcommand_exists() -> None:
+    parser = build_parser()
+    choices = set()
+    for action in parser._subparsers._group_actions:  # noqa: SLF001
+        if getattr(action, "choices", None):
+            choices.update(action.choices.keys())
+    assert "board" in choices
+
+
+def test_board_empty_slate(capsys) -> None:
+    client = FakeTennisSupabaseClient()
+    code = main(
+        ["board", "--today", "2026-07-19", "--no-table"],
+        client=client,
+        settings=_settings(),
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    result = json.loads(out)
+    assert result["command"] == "board"
+    assert result["rows"] == 0
+    assert result["live_orders"] is False
+    assert result["today_only"] is True
+
+
+def test_board_renders_buy_or_pass(capsys) -> None:
+    client = FakeTennisSupabaseClient()
+    _seed_board_fixture(client)
+    code = main(
+        ["board", "--today", "2026-07-19", "--no-table"],
+        client=client,
+        settings=_settings(),
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    result = json.loads(out)
+    assert result["command"] == "board"
+    assert result["today_only"] is True
+    assert result["live_orders"] is False
+    assert result["rows"] >= 1
+    row = result["board"][0]
+    assert row["decision"] in ("BUY", "PASS")
+    assert row["match_id"] == "match-today-board"
+    assert row["player_a"] == "Player X"
+    assert row["player_b"] == "Player Y"
+    assert row["model_probability"] is not None
+    assert row["break_even"] is not None
+    assert row["edge"] is not None
+    assert isinstance(row["reason"], str)
+
+
+def test_board_persist_upserts_predictions(capsys) -> None:
+    client = FakeTennisSupabaseClient()
+    _seed_board_fixture(client)
+    code = main(
+        ["board", "--today", "2026-07-19", "--persist", "--no-table"],
+        client=client,
+        settings=_settings(),
+    )
+    assert code == 0
+    assert len(client.tables["tennis_predictions"]) >= 1
+
+
+def test_board_no_mapped_market_shows_pass(capsys) -> None:
+    client = FakeTennisSupabaseClient()
+    for i in range(3):
+        client.tables["tennis_matches"].append(
+            {
+                "id": f"fin-{i}",
+                "scheduled_start_at": f"2026-07-{10 + i}T18:00:00Z",
+                "player_a_id": "pa",
+                "player_b_id": "pb",
+                "status": "finished",
+                "season": 2026,
+                "winner_player_id": "pa",
+                "is_retirement": False,
+                "is_walkover": False,
+            }
+        )
+    client.tables["tennis_matches"].append(
+        {
+            "id": "unmapped-today",
+            "scheduled_start_at": "2026-07-19T20:00:00Z",
+            "player_a_id": "pa",
+            "player_b_id": "pb",
+            "status": "scheduled",
+            "season": 2026,
+            "winner_player_id": None,
+            "is_retirement": False,
+            "is_walkover": False,
+        }
+    )
+    code = main(
+        ["board", "--today", "2026-07-19", "--no-table"],
+        client=client,
+        settings=_settings(),
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    result = json.loads(out)
+    for row in result["board"]:
+        if row["match_id"] == "unmapped-today":
+            assert row["decision"] == "PASS"
+            assert row["reason"] == "no_mapped_market"
+
+
+def test_board_no_snapshot_shows_pass(capsys) -> None:
+    client = FakeTennisSupabaseClient()
+    for i in range(3):
+        client.tables["tennis_matches"].append(
+            {
+                "id": f"fin-{i}",
+                "scheduled_start_at": f"2026-07-{10 + i}T18:00:00Z",
+                "player_a_id": "pa",
+                "player_b_id": "pb",
+                "status": "finished",
+                "season": 2026,
+                "winner_player_id": "pa",
+                "is_retirement": False,
+                "is_walkover": False,
+            }
+        )
+    client.tables["tennis_matches"].append(
+        {
+            "id": "mapped-no-snap",
+            "scheduled_start_at": "2026-07-19T20:00:00Z",
+            "player_a_id": "pa",
+            "player_b_id": "pb",
+            "status": "scheduled",
+            "season": 2026,
+            "winner_player_id": None,
+            "is_retirement": False,
+            "is_walkover": False,
+        }
+    )
+    client.tables["tennis_market_match_mappings"].append(
+        {
+            "market_ticker": "KXATPMATCH-NOSNAP-A",
+            "mapping_status": "mapped",
+            "match_id": "mapped-no-snap",
+            "contract_type": "match_winner",
+            "contract_outcome": "player_a",
+            "candidate_match_ids": [],
+        }
+    )
+    code = main(
+        ["board", "--today", "2026-07-19", "--no-table"],
+        client=client,
+        settings=_settings(),
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    result = json.loads(out)
+    for row in result["board"]:
+        if row["match_id"] == "mapped-no-snap":
+            assert row["decision"] == "PASS"
+            assert row["reason"] == "no_prekickoff_snapshot"
+
+
+def test_board_csv_output(capsys, tmp_path) -> None:
+    client = FakeTennisSupabaseClient()
+    _seed_board_fixture(client)
+    csv_file = str(tmp_path / "board.csv")
+    code = main(
+        ["board", "--today", "2026-07-19", "--csv", csv_file, "--no-table"],
+        client=client,
+        settings=_settings(),
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    result = json.loads(out)
+    assert "csv" in result
+    import csv as csv_mod
+    from pathlib import Path
+
+    with Path(csv_file).open() as f:
+        reader = csv_mod.DictReader(f)
+        rows = list(reader)
+    assert len(rows) >= 1
+    assert rows[0]["player_a"] == "Player X"
+
+
+def test_board_table_on_stderr(capsys) -> None:
+    client = FakeTennisSupabaseClient()
+    _seed_board_fixture(client)
+    code = main(
+        ["board", "--today", "2026-07-19"],
+        client=client,
+        settings=_settings(),
+    )
+    assert code == 0
+    captured = capsys.readouterr()
+    assert "Player X" in captured.err or "player-x" in captured.err
+    result = json.loads(captured.out)
+    assert "table" not in result
+
+
+def test_board_only_scores_today_not_other_days(capsys) -> None:
+    """Board rows should only include matches on the given --today date."""
+    client = FakeTennisSupabaseClient()
+    _seed_board_fixture(client)
+    client.tables["tennis_matches"].append(
+        {
+            "id": "match-tomorrow",
+            "scheduled_start_at": "2026-07-21T20:00:00Z",
+            "player_a_id": "player-x",
+            "player_b_id": "player-y",
+            "status": "scheduled",
+            "season": 2026,
+            "winner_player_id": None,
+            "is_retirement": False,
+            "is_walkover": False,
+        }
+    )
+    code = main(
+        ["board", "--today", "2026-07-19", "--no-table"],
+        client=client,
+        settings=_settings(),
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    result = json.loads(out)
+    board_match_ids = {row["match_id"] for row in result["board"]}
+    assert "match-tomorrow" not in board_match_ids
+
+
+def test_board_model_fit_uses_finished_only(capsys) -> None:
+    """Confirm finished_train count in board output."""
+    client = FakeTennisSupabaseClient()
+    _seed_board_fixture(client)
+    code = main(
+        ["board", "--today", "2026-07-19", "--no-table"],
+        client=client,
+        settings=_settings(),
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    result = json.loads(out)
+    assert result["finished_train"] == 5

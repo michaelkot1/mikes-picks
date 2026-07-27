@@ -1,5 +1,7 @@
-"""Tennis signals CLI: edges (today-only), paper, report — no live execute (T5-4).
+"""Tennis signals CLI: board, edges (today-only), paper, report — no live execute.
 
+Board (T6-2) fits the best calibrated model on finished history, scores
+today's scheduled mapped matches, and renders a BUY/PASS decision table.
 Ops edges path defaults to **UTC today** mapped markets/matches (same
 discipline as ``tennis.markets map-active`` / ``snapshot-today``). Pass
 ``--all-open`` only for deliberate historical scoring. Paper replay may use
@@ -11,7 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -22,18 +24,29 @@ from tennis.markets.models import TennisMarketMatchMapping
 from tennis.markets.repository import TennisMarketRepository
 from tennis.signals.edge import (
     EdgeComputationError,
+    compute_board_edge,
     compute_edge,
     edges_for_snapshots,
+    latest_prekickoff_snapshot,
 )
+from tennis.signals.entry import EntryPolicy
 from tennis.signals.paper import PaperConfig, PaperSimulator
+from tennis.signals.models import Prediction
 from tennis.signals.predict import (
     DEFAULT_PAPER_MODEL_VERSION,
+    prediction_from_record,
     prediction_from_row,
 )
-from tennis.signals.report import build_paper_report, empty_paper_report
+from tennis.signals.report import (
+    TennisBoardRow,
+    build_paper_report,
+    empty_paper_report,
+    format_board_table,
+    write_board_csv,
+)
 from tennis.signals.repository import TennisSignalRepository
 
-# Live order placement is intentionally absent from this CLI (T5-4).
+# Live order placement is intentionally absent from this CLI (T5-4 / T6-2).
 LIVE_ORDERS_ENABLED = False
 
 
@@ -46,6 +59,37 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    board = sub.add_parser(
+        "board",
+        help="per-match BUY/PASS decision board (today-only, no live orders)",
+    )
+    board.add_argument(
+        "--model-version",
+        default=DEFAULT_PAPER_MODEL_VERSION,
+        help=f"prediction model_version (default: {DEFAULT_PAPER_MODEL_VERSION})",
+    )
+    board.add_argument(
+        "--persist",
+        action="store_true",
+        help="upsert fresh predictions into Supabase",
+    )
+    board.add_argument(
+        "--csv",
+        default=None,
+        help="optional CSV path under data/boards/ (gitignored)",
+    )
+    board.add_argument(
+        "--no-table",
+        action="store_true",
+        help="suppress human-readable board table on stderr (JSON still on stdout)",
+    )
+    board.add_argument(
+        "--today",
+        type=str,
+        default=None,
+        help="freeze UTC today as YYYY-MM-DD (tests / replay)",
+    )
 
     edges = sub.add_parser(
         "edges",
@@ -132,6 +176,12 @@ def main(
             file=sys.stderr,
         )
         return 1
+    if (
+        args.command == "board"
+        and not getattr(args, "no_table", False)
+        and "table" in result
+    ):
+        print(result.pop("table"), file=sys.stderr)
     print(json.dumps(result, sort_keys=True, default=str))
     return 0
 
@@ -151,6 +201,8 @@ def _settings_or_defaults() -> Settings:
 def _dispatch(
     args: argparse.Namespace, settings: Settings, client: Any
 ) -> dict[str, Any]:
+    if args.command == "board":
+        return _run_board(args, settings, client)
     if args.command == "edges":
         return _run_edges(args, settings, client)
     if args.command == "paper":
@@ -158,6 +210,291 @@ def _dispatch(
     if args.command == "report":
         return _run_report(args, client)
     raise ValueError(f"unknown command {args.command}")
+
+
+def _run_board(
+    args: argparse.Namespace, settings: Settings, client: Any
+) -> dict[str, Any]:
+    """T6-1/T6-2: fit on finished history, score today's scheduled mapped matches,
+    render BUY/PASS board. Model fit uses only finished matches; predictions
+    only for scheduled upcoming mapped matches (today_only=True).
+    """
+    today = _parse_today(args.today) if args.today else datetime.now(timezone.utc).date()
+    market_repo = TennisMarketRepository(client)
+    signal_repo = TennisSignalRepository(client)
+
+    all_matches = _load_all_tennis_matches(client)
+    finished = [m for m in all_matches if m.is_finished]
+
+    from tennis.models.elo import CareerEloModel
+
+    model = CareerEloModel()
+    model.fit(finished)
+
+    today_matches = market_repo.load_matches(today=today, today_only=True)
+    today_match_ids = {m.id for m in today_matches}
+    scheduled = [m for m in today_matches if m.status == "scheduled"]
+    scheduled_match_records = {
+        m.id: TennisMatchRecord(
+            id=m.id,
+            season=m.scheduled_start_at.year,
+            scheduled_start_at=m.scheduled_start_at,
+            player_a_id=m.player_a_id,
+            player_b_id=m.player_b_id,
+            status=m.status,
+        )
+        for m in scheduled
+    }
+
+    from tennis.backtest.harness import PredictionRecord
+
+    predictions = []
+    for match_record in scheduled_match_records.values():
+        prob_a = model.predict_proba(match_record)
+        if prob_a is None:
+            continue
+        pred_record = PredictionRecord(
+            fold_key="board",
+            fold_index=0,
+            season=match_record.season,
+            match_id=match_record.id,
+            scheduled_start_at=match_record.scheduled_start_at,
+            prob_a=prob_a,
+            outcome_a=0,
+        )
+        predictions.append(
+            prediction_from_record(
+                pred_record,
+                model_version=model.model_version,
+                source_run_key="board",
+            )
+        )
+
+    if args.persist and predictions:
+        signal_repo.upsert_predictions(predictions)
+
+    pred_by_match = {p.match_id: p for p in predictions}
+
+    mappings = [
+        _mapping_from_row(row)
+        for row in market_repo.load_mappings()
+        if row.get("mapping_status") == "mapped"
+    ]
+    mappings = [m for m in mappings if m.match_id in today_match_ids]
+
+    player_names = _player_display_names(client)
+    policy = EntryPolicy.from_settings(settings)
+
+    board_rows: list[TennisBoardRow] = []
+    for prediction in sorted(predictions, key=lambda p: (p.kickoff_at, p.match_id)):
+        match_record = scheduled_match_records.get(prediction.match_id)
+        if match_record is None:
+            continue
+        player_a_name = player_names.get(match_record.player_a_id, match_record.player_a_id[:8])
+        player_b_name = player_names.get(match_record.player_b_id, match_record.player_b_id[:8])
+        kickoff = prediction.kickoff_at.isoformat()
+
+        match_mappings = [m for m in mappings if m.match_id == prediction.match_id]
+        if not match_mappings:
+            board_rows.append(
+                TennisBoardRow(
+                    match_id=prediction.match_id,
+                    player_a=player_a_name,
+                    player_b=player_b_name,
+                    kickoff_at=kickoff,
+                    contract_outcome="—",
+                    market_ticker="",
+                    model_probability=prediction.p_player_a,
+                    break_even=None,
+                    edge=None,
+                    conservative_edge=None,
+                    decision="PASS",
+                    reason="no_mapped_market",
+                )
+            )
+            continue
+
+        for mapping in sorted(match_mappings, key=lambda m: m.contract_outcome or ""):
+            board_rows.append(
+                _board_row_tennis(
+                    prediction=prediction,
+                    mapping=mapping,
+                    market_repo=market_repo,
+                    settings=settings,
+                    policy=policy,
+                    player_a=player_a_name,
+                    player_b=player_b_name,
+                    kickoff=kickoff,
+                )
+            )
+
+    buy_count = sum(1 for row in board_rows if row.decision == "BUY")
+    csv_path = None
+    if args.csv:
+        csv_path = write_board_csv(board_rows, args.csv)
+
+    payload: dict[str, Any] = {
+        "command": "board",
+        "model_version": model.model_version,
+        "today": str(today),
+        "today_only": True,
+        "rows": len(board_rows),
+        "buy_count": buy_count,
+        "pass_count": len(board_rows) - buy_count,
+        "finished_train": len(finished),
+        "scheduled_scored": len(predictions),
+        "entry_policy": policy.to_payload(),
+        "live_orders": LIVE_ORDERS_ENABLED,
+        "persisted": bool(args.persist),
+        "note": "BUY is an EntryPolicy indicator only — not a trade command.",
+        "board": [row.to_dict() for row in board_rows],
+    }
+    if csv_path is not None:
+        payload["csv"] = csv_path
+    if not getattr(args, "no_table", False):
+        payload["table"] = format_board_table(board_rows)
+    return payload
+
+
+def _board_row_tennis(
+    *,
+    prediction: Prediction,
+    mapping: TennisMarketMatchMapping,
+    market_repo: TennisMarketRepository,
+    settings: Settings,
+    policy: EntryPolicy,
+    player_a: str,
+    player_b: str,
+    kickoff: str,
+) -> TennisBoardRow:
+    snaps = market_repo.load_snapshots_for_ticker(mapping.market_ticker)
+    snapshot = latest_prekickoff_snapshot(snaps, kickoff_at=prediction.kickoff_at)
+    uncertainty = float(settings.signal_uncertainty_margin)
+    if snapshot is None:
+        return TennisBoardRow(
+            match_id=prediction.match_id,
+            player_a=player_a,
+            player_b=player_b,
+            kickoff_at=kickoff,
+            contract_outcome=mapping.contract_outcome or "—",
+            market_ticker=mapping.market_ticker,
+            model_probability=(
+                prediction.probability_for(mapping.contract_outcome)
+                if mapping.contract_outcome
+                else None
+            ),
+            break_even=None,
+            edge=None,
+            conservative_edge=None,
+            decision="PASS",
+            reason="no_prekickoff_snapshot",
+        )
+    try:
+        edge = compute_board_edge(
+            prediction=prediction,
+            mapping=mapping,
+            snapshot=snapshot,
+            uncertainty=uncertainty,
+        )
+    except EdgeComputationError as exc:
+        return TennisBoardRow(
+            match_id=prediction.match_id,
+            player_a=player_a,
+            player_b=player_b,
+            kickoff_at=kickoff,
+            contract_outcome=mapping.contract_outcome or "—",
+            market_ticker=mapping.market_ticker,
+            model_probability=None,
+            break_even=None,
+            edge=None,
+            conservative_edge=None,
+            decision="PASS",
+            reason=f"edge_error:{type(exc).__name__}",
+        )
+    signal = policy.evaluate(edge)
+    return TennisBoardRow(
+        match_id=prediction.match_id,
+        player_a=player_a,
+        player_b=player_b,
+        kickoff_at=kickoff,
+        contract_outcome=edge.contract_outcome,
+        market_ticker=edge.market_ticker,
+        model_probability=edge.model_probability,
+        break_even=float(edge.break_even_probability),
+        edge=edge.edge,
+        conservative_edge=edge.conservative_edge,
+        decision="BUY" if signal.should_enter else "PASS",
+        reason=signal.reason,
+    )
+
+
+def _load_all_tennis_matches(client: Any) -> list[TennisMatchRecord]:
+    """Load all tennis_matches rows as TennisMatchRecord for model fitting."""
+    rows: list[dict[str, Any]] = []
+    start = 0
+    page = 1000
+    while True:
+        result = (
+            client.table("tennis_matches")
+            .select("*")
+            .range(start, start + page - 1)
+            .execute()
+        )
+        batch = list(getattr(result, "data", None) or [])
+        rows.extend(batch)
+        if len(batch) < page:
+            break
+        start += page
+    return [
+        TennisMatchRecord(
+            id=str(row["id"]),
+            season=int(row.get("season") or _parse_dt_safe(row["scheduled_start_at"]).year),
+            scheduled_start_at=_parse_dt_safe(row["scheduled_start_at"]),
+            player_a_id=str(row["player_a_id"]),
+            player_b_id=str(row["player_b_id"]),
+            status=str(row.get("status") or "unknown"),
+            surface=row.get("surface"),
+            winner_player_id=(
+                str(row["winner_player_id"]) if row.get("winner_player_id") else None
+            ),
+            is_retirement=bool(row.get("is_retirement") or False),
+            is_walkover=bool(row.get("is_walkover") or False),
+        )
+        for row in rows
+    ]
+
+
+def _player_display_names(client: Any) -> dict[str, str]:
+    """Load player aliases; pick shortest name per player for compact board."""
+    names: dict[str, str] = {}
+    start = 0
+    page = 1000
+    while True:
+        result = (
+            client.table("tennis_player_aliases")
+            .select("player_id,name")
+            .range(start, start + page - 1)
+            .execute()
+        )
+        batch = list(getattr(result, "data", None) or [])
+        for row in batch:
+            pid = str(row["player_id"])
+            name = str(row["name"])
+            current = names.get(pid)
+            if current is None or len(name) < len(current):
+                names[pid] = name
+        if len(batch) < page:
+            break
+        start += page
+    return names
+
+
+def _parse_dt_safe(value: object) -> datetime:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if not isinstance(value, str):
+        return datetime(2026, 1, 1, tzinfo=timezone.utc)
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
 def _run_edges(
