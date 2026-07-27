@@ -1,0 +1,378 @@
+# TENNIS_PLAN.md — Mikes Picks Tennis Vertical
+
+> Architecture and milestones for a **tennis** prediction vertical that is
+> **parallel to but separate from** the MLS soccer stack documented in
+> `PLAN.md` / `TASKS.md`. Work items live in `TENNIS_TASKS.md`. Agent
+> overview: `agents/tennis_agent.md`.
+>
+> This file is **not** a product trading spec. Entry/exit thresholds and
+> bankroll policy for tennis remain open until paper evidence exists —
+> prefer omitting `TENNIS_SPEC.md` until then.
+
+## 1. Purpose
+
+Predict pre-match ATP/WTA singles winners well enough — and with honest
+enough uncertainty — to find profitable entry points in Kalshi tennis
+match markets, and later (research-gated) explore mid-match / set-loss
+entry. The bar is not "beat a coin flip"; it is *beat the Kalshi
+market-implied probability* after fees, on a chronologically honest
+walk-forward backtest.
+
+Tennis is a **separate vertical**: own tables, own ingestion package,
+own models. Shared infrastructure is limited to Kalshi client patterns,
+settings/logging, and (where appropriate) signal/risk/paper/live
+mechanics — never soccer schemas or 1X2 Poisson models.
+
+## 2. Prediction problem framing
+
+Settled for Stage 1 (pre-match):
+
+1. **Prediction target.** Binary match winner (player A vs player B).
+   Tennis has **no draws**. Kalshi contracts are binary YES markets per
+   player; model output is P(player wins) ∈ (0, 1).
+2. **Data regime.** Structured historical match results (players, date,
+   tournament, surface, set scores, retirement/walkover flags) plus
+   rankings and H2H. Volume is larger than MLS (tour-level ATP/WTA),
+   still tabular — not tracking/spatial. Features are tabular plus slowly
+   evolving player-strength state (Elo / surface Elo / WElo).
+3. **Decision use case.** Outputs feed real-money Kalshi trading
+   decisions. **Calibration and edge vs. market matter more than raw
+   accuracy.** Model outputs are entry/exit *signals* — never order
+   commands. Downstream trading logic owns thresholds and sizing.
+
+### Model ladder (simple → richer) — state up front
+
+Each rung must be backtested and beaten (or at least not worse on
+calibration + market edge) before moving to the next. Rationale: tennis
+strength is player- and surface-specific; markets already embed most
+public information (Wilkens ~70% accuracy ceiling); prefer interpretable
+ratings before black-box classifiers.
+
+- **Evaluation floor — rank baseline + Kalshi mid.** Official ranking
+  (or ranking-points) logistic as the naive floor; Kalshi mid (fee-
+  adjusted) as the market floor. Any model that cannot beat these on
+  log loss / Brier is noise.
+- **Career Elo (538-style).** Match-by-match Elo with K decaying in
+  career matches played; Grand Slam upweight optional. Interpretable,
+  strong literature baseline (Kovalchik 2016; FiveThirtyEight).
+- **Surface Elo.** Separate or surface-weighted ratings (hard / clay /
+  grass). Surface is first-class in tennis — prefer surface Elo before
+  stacking exotic features.
+- **WElo (Weighted Elo).** Scoreline-weighted Elo updates (Angelini et
+  al. 2022) — how a win/loss was achieved, not only the binary result.
+- **Challenger — calibrated logistic / LightGBM.** Leakage-safe
+  pre-match features (Elo gaps, surface Elo, H2H, recent form, set-win
+  rates, rest, ranking). Only after Elo/WElo are walk-forwarded.
+  Calibration (isotonic/Platt) on held-forward data.
+- **Stage 2 (later, gated) — set-loss / live mid-match entry.** Separate
+  milestone (T-M7.5). Literature supports mid-match modeling conceptually,
+  but there is **no proven set-loss ROI vs. live market** for this
+  project yet — treat as research, not a production promise.
+- **Explicitly deferred:** deep learning; scraping-heavy live pipelines;
+  grand-slam futures and game/set props as primary targets (secondary
+  after match-winner edge is proven).
+
+When two rungs perform comparably, the simpler one wins.
+
+**Honesty about the ceiling:** well-built models typically land near
+~70% accuracy; beating bookmakers/Kalshi after fees is hard. Do not
+overpromise (see §8 Evidence base).
+
+## 3. System architecture
+
+Three decoupled layers, same principles as MLS: ingestion →
+features/models → markets/signals. Supabase remains the system of
+record for tennis history — models read tennis-prefixed tables, never
+ad-hoc API calls at prediction time.
+
+```
+API-Tennis (primary) ──▶ src/tennis/ingestion/ ──▶ Supabase (tennis_*)
+   Matchstat RapidAPI (fallback)                          │
+                                                          ▼
+                                      src/tennis/features/ ──▶ tennis features / Elo state
+                                                          │
+                                                          ▼
+                                      src/tennis/models/  ──▶ P(win) + uncertainty
+                                                          │
+Kalshi API ──▶ src/markets/kalshi.py ──────────────────▶  ▼
+               (reuse client/paginate/snapshots)   src/tennis/signals/ (or shared signals)
+               tennis discovery/map wrappers                 │
+                                      src/tennis/backtest/ ◀─┘
+```
+
+### What to reuse from the MLS stack
+
+- `src/markets/kalshi.py` — `KalshiClient`, pagination, auth, snapshot
+  patterns (same patterns as `discover_mls_*`, but **new** tennis
+  discovery helpers — do not overload MLS discovery).
+- Signal / risk / paper / live **patterns** (ledger shapes, dry-run
+  execute, kill switches) — adapt behind tennis-specific CLIs or a
+  clear `sport=` / package boundary so MLS and tennis bankrolls can
+  stay separate if the owner chooses.
+- Settings / logging / secrets redaction conventions.
+
+### What NOT to reuse
+
+- Soccer provider (`bzzoiro`) or any MLS ingestion path.
+- 1X2 Poisson / Dixon–Coles / draw models.
+- `discover_mls_*` as the tennis discovery path.
+- Soccer `teams` / `matches` tables as shared rows for tennis fixtures.
+
+### Intended folder layout (created as milestones need them)
+
+- `src/tennis/ingestion/` — API-Tennis → Supabase; provider-abstracted
+  so Matchstat RapidAPI can be a fallback.
+- `src/tennis/features/` — leakage-safe pre-match features + Elo state.
+- `src/tennis/models/` — rank baseline, Elo, surface Elo, WElo,
+  logistic/LightGBM challenger, calibration.
+- `src/tennis/markets/` — thin wrappers: tennis series discovery,
+  player↔market mapping (may call into `src/markets/kalshi.py`).
+- `src/tennis/signals/` — edge vs Kalshi, paper ledger, board (optional).
+- `src/tennis/backtest/` — walk-forward harness for binary outcomes.
+- `tests/tennis/` — mirrors the above.
+- `docs/tennis/` — discovery spikes, validation notes, go/no-go artifacts.
+- `data/raw/`, `data/cache/` — gitignored scratch only.
+
+Exact package names may be refined in T-M0; the constraint is
+**namespace separation** from soccer `src/ingestion/` / `src/models/`.
+
+### Language & tooling
+
+Same settled stack as the MLS plan where it already exists in-repo:
+Python 3.11+, `uv` / `pyproject.toml`, `pandas` / `numpy` /
+`scikit-learn` / `scipy`, `httpx`, `supabase`, `pydantic-settings`,
+`pytest`; `lightgbm` only when the challenger rung needs it. Supabase
+schema via CLI migrations. No ad-hoc dependencies without a task note.
+
+### 3a. Tennis history provider decision (settled for planning)
+
+| Role | Provider | Notes |
+| --- | --- | --- |
+| **Primary** | [API-Tennis](https://api-tennis.com) | Fixtures, set scores, H2H, rankings. Env key e.g. `tennis_api_key` (exact name settled in T-M0 / `.env.example`). |
+| **Fallback** | Matchstat Tennis API (RapidAPI) | Use if API-Tennis coverage/rate limits block a milestone. |
+| **Research history only** | Jeff Sackmann CSVs | CC BY-NC-SA — **not for commercial / production trading** without a separate license. Offline research / method checks only. |
+| **Last resort** | Scraping SofaScore / Flashscore | Owner approval required; not a default path. |
+
+**Injuries:** weak across APIs — prefer retirement / walkover flags on
+results over speculative injury features.
+
+**Weather:** optional later (e.g. OpenWeather by venue) for outdoor
+matches only; not Stage 1.
+
+### 3b. Kalshi tennis markets (verified for planning)
+
+| Series | Role |
+| --- | --- |
+| `KXATPMATCH` | ATP match winner (primary) |
+| `KXWTAMATCH` | WTA match winner (primary) |
+
+- **Event pattern:** e.g. `KXATPMATCH-26JUL27GIRHEW` — date token +
+  player abbreviation stem; **markets per player** under the event.
+- **Player names:** prefer `yes_sub_title` (and related subtitle fields)
+  for name matching — do not invent names from ticker crumbs alone.
+- **Discovery:** `GET /markets?series_ticker=KXATPMATCH&status=open`
+  (and WTA), paginate via existing client helpers, group by event,
+  filter date token for “today” / target slate.
+- **Settlement:** ATP/WTA rules; contract PDF `TENNISMATCH.pdf`
+  (Kalshi) — confirm fee and settlement details before live sizing.
+- **Deferred secondary:** grand-slam futures, game/set props — only
+  after match-winner paper edge is proven.
+
+Spike artifact target (T-M4 / early T0):
+`docs/tennis/m4_market_discovery.json` (or equivalent).
+
+## 4. Data model sketch (logical, not DDL)
+
+Prefer **tennis-prefixed** tables so MLS and tennis never share rows:
+
+- **tennis_players** — canonical player registry; tour (ATP/WTA),
+  provider external ids.
+- **tennis_player_aliases** — cross-source name matching (API-Tennis ↔
+  Kalshi `yes_sub_title` ↔ optional Sackmann research ids).
+- **tennis_matches** — one row per singles fixture: players, scheduled
+  start (UTC), tournament, surface, best-of, status, set scores,
+  winner, retirement/walkover flags. Upsert on
+  `(source_provider, external_id)`.
+- **tennis_rankings** — point-in-time official rankings (as-of date).
+- **tennis_ratings_state** — Elo / surface Elo / WElo state keyed by
+  (player, as-of, model version).
+- **tennis_features** — versioned pre-match feature rows
+  (match, feature-set version, computed-at); knowable strictly before
+  start.
+- **tennis_market_snapshots** — or a sport-discriminated shared
+  snapshots table if MLS already uses a generic shape; tennis mapping
+  must still key to `tennis_matches`, never soccer `matches`.
+- **tennis_predictions** / **tennis_backtest_runs** — binary P(win),
+  metrics (Brier, log loss, edge vs Kalshi), reproducible run metadata.
+
+Concrete DDL is a T-M1 deliverable via Supabase migrations.
+
+## 5. Milestones
+
+Ordered; each has exit criteria. Checkbox work items: `TENNIS_TASKS.md`
+(IDs `T0-*` … `T7-*`, research `T7.5-*`). Aligns with scout **T-M\*** and
+research **T0–T7** naming.
+
+### T-M0 — Bootstrap
+
+Settings key contract for tennis (`tennis_api_key`, etc.), package
+stubs under `src/tennis/`, API-Tennis trial smoke test, Kalshi tennis
+discovery spike skeleton. No bulk ingestion.
+
+- **Exit criteria:** settings load tennis keys without leaking secrets;
+  package imports; documented smoke commands for API trial + Kalshi
+  series list (may be dry-run / fixture-backed until keys exist).
+
+### T-M1 — Tennis data → Supabase
+
+Migrations for `tennis_*` core tables; provider-abstracted ingestion;
+historical backfill for ATP/WTA singles in scope; freshness design;
+player alias design for Kalshi name match.
+
+- **Exit criteria:** idempotent upserts; spot-checked scores vs a
+  public source; alias strategy documented; Challenger/ITF inclusion
+  decided by owner (default: Tour-level ATP/WTA first).
+
+### T-M2 — Features
+
+Leakage-safe pre-match features: surface, H2H, form windows, rest,
+set-win rates, ranking gaps. Chronological Elo / surface Elo state.
+
+- **Exit criteria:** features + ratings materialized; automated
+  leakage check (as-of strictly before match start); deterministic
+  rebuilds.
+
+### T-M3 — Baseline models + walk-forward
+
+Walk-forward harness for binary outcomes; rank baseline → career Elo →
+surface Elo → WElo → calibrated logistic/LightGBM challenger.
+Always report Brier / log loss / reliability **and** edge vs Kalshi mid
+once market history exists (market baseline may stub until T-M4).
+
+- **Exit criteria:** reproducible `tennis_backtest_runs`; no shuffled
+  splits; honest comparison to market when snapshots available.
+
+### T-M4 — Kalshi tennis discovery / map / snapshot
+
+Discover open `KXATPMATCH` / `KXWTAMATCH` markets; persist discovery
+JSON; map markets → `tennis_matches` via aliases + `yes_sub_title`;
+snapshot prices/books.
+
+- **Exit criteria:** every open match market maps or is explicitly
+  unmapped; fee-aware market-implied probs derivable from snapshots.
+
+### T-M5 — Edge & paper signals
+
+Compare model P(win) to Kalshi mid after fees; paper ledger; go/no-go
+writeup. **No live orders.**
+
+- **Exit criteria:** paper report over a meaningful window;
+  recommendation artifact under `docs/tennis/`.
+
+### T-M6 — Board / buy indicator *(optional mirror of MLS)*
+
+Human-readable tennis board: players, start time, model P, market
+break-even, BUY/PASS indicator only (not an order).
+
+- **Exit criteria:** owner can run a documented CLI and see mapped
+  upcoming matches with clear PASS/BUY reasons.
+
+### T-M7 — Gated live execution
+
+Reuse risk / kill-switch / dry-run patterns from the MLS execution
+path. Tennis-specific enable flag stays false until paper gates + owner
+sign-off. Decide shared vs separate bankroll (open question).
+
+- **Exit criteria:** dry-run proven; live flag default off; ops notes
+  for enable/disable and kill.
+
+### T-M7.5 — Set-loss / live second stage *(research)*
+
+Offline mid-match / set-loss modeling research. Literature supports
+the *possibility* of mid-match models; **no proven ROI vs live Kalshi
+for this project** until shown. Gate any live mid-match trading behind
+separate evidence.
+
+- **Exit criteria:** research note with metrics vs live/next-tick
+  market; explicit go/no-go — default no-go until edge survives fees.
+
+## 6. Evaluation standards
+
+- Prefer Brier / log loss / reliability over raw accuracy.
+- Always benchmark against Kalshi mid (fee-adjusted) when snapshots
+  exist; ranking baselines alone are insufficient for a trade decision.
+- Walk-forward / rolling-origin only — never shuffle matches into a
+  random train/test split.
+- Retirements / walkovers: define handling up front (exclude from
+  rating updates vs. score as losses) and keep consistent in backtest
+  and live.
+- Report uncertainty alongside point probabilities where practical.
+
+## 7. Open questions (owner)
+
+1. **API-Tennis trial** — obtain `tennis_api_key` and confirm rate
+   limits / historical depth for ATP+WTA.
+2. **Challenger / ITF inclusion** — Tour-level only for v1, or include
+   Challenger for Elo depth?
+3. **Bankroll / risk** — shared MLS+tennis risk pool vs tennis-only
+   limits and kill switches?
+4. **AGENTS.md pointer** — optional one-line link to
+   `TENNIS_PLAN.md` / `agents/tennis_agent.md` (requires owner
+   sign-off to edit `AGENTS.md`).
+5. **Sackmann** — confirm research-only use; no prod trading features
+   derived solely from NC-SA data without license.
+
+## 8. Evidence base
+
+Short list of sources that shape the model ladder and honesty about
+ceilings (not an exhaustive bibliography):
+
+1. **Kovalchik (2016)** — *Searching for the GOAT of tennis win
+   prediction*, Journal of Quantitative Analysis in Sports.
+   Compares published forecasting methods; Elo / 538-style approaches
+   competitive with bookmakers on ATP.
+   https://doi.org/10.1515/jqas-2015-0059
+2. **Angelini, Candila & De Angelis (2022)** — *Weighted Elo rating for
+   tennis match predictions*, European Journal of Operational Research.
+   WElo (scoreline-weighted Elo) outperforms standard Elo on large
+   ATP/WTA samples.
+   https://doi.org/10.1016/j.ejor.2021.04.011
+3. **McHale & Morton (2011)** — *A Bradley-Terry type model for
+   forecasting tennis match results*, International Journal of
+   Forecasting. Surface-aware paired comparison; strong pre-Elo
+   forecasting baseline.
+   https://doi.org/10.1016/j.ijforecast.2010.04.004
+4. **Forrest & McHale** — favorite–longshot bias in tennis betting
+   markets (see also discussion in McHale & Morton). Markets are not
+   perfectly calibrated at extremes; still a hard benchmark after overround.
+   https://doi.org/10.1080/00036840500428112
+5. **Wilkens (2021)** — *Sports prediction and betting models in the
+   machine learning age: the case of tennis*, Journal of Sports
+   Analytics. Accuracy ceiling ~70%; most information already in
+   betting markets; long-horizon betting returns often negative.
+   https://doi.org/10.3233/JSA-200463
+   (SSRN: https://papers.ssrn.com/sol3/papers.cfm?abstract_id=3506302)
+6. **Surface-adjusted Elo (JQAS line)** — e.g. Vaughan Williams et al.
+   (2021), *How well do Elo-based ratings predict professional tennis
+   matches?* — surface Elo especially useful for men’s forecasting
+   alongside market odds.
+   https://doi.org/10.1515/jqas-2020-0089
+7. **FiveThirtyEight tennis Elo** — public methodology for career Elo
+   with match-count-dependent K and Slam weighting (implementation
+   reference, not a paper).
+   https://fivethirtyeight.com/features/serena-williams-and-the-difference-between-all-time-great-and-the-greatest-of-all-time/
+8. **Mid-match / in-play literature** — point- and game-based live
+   models exist in the academic/practitioner literature, but **this
+   vertical treats set-loss / live entry as unproven for Kalshi ROI
+   until T-M7.5 shows otherwise.** Do not ship live mid-match trading
+   on vibes.
+
+## 9. Document map (tennis)
+
+| File | Purpose |
+| --- | --- |
+| `TENNIS_PLAN.md` | This file — architecture + milestones |
+| `TENNIS_TASKS.md` | Checkbox work items (`T0-*` …) |
+| `agents/tennis_agent.md` | Tennis vertical agent overview |
+| `docs/tennis/` | Spikes, discovery JSON, validation artifacts |
+| `PLAN.md` / `TASKS.md` | MLS soccer stack — do not overwrite |

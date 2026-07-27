@@ -1,0 +1,193 @@
+# TENNIS_TASKS.md — Mikes Picks Tennis Vertical
+
+Work items per milestone, derived from `TENNIS_PLAN.md`. Work **top-down
+within the current milestone**; check items off as they are completed.
+One task ≈ one focused PR where practical. Reference task IDs in
+commits/PRs.
+
+This vertical is **parallel to** MLS (`TASKS.md`) — do not check off
+soccer tasks here, and do not implement tennis by mutating soccer
+tables/models.
+
+**Current milestone: T-M0 — Bootstrap.**
+
+## T-M0 — Bootstrap
+
+- [ ] **T0-1** Settle tennis `.env` key-naming contract and document in
+  `.env.example` (redacted): at least `tennis_api_key` for API-Tennis;
+  note Matchstat RapidAPI fallback keys as future optional. Coordinate
+  with owner’s real `.env`. *Verify:* names match what settings will
+  read; no secrets committed.
+- [ ] **T0-2** Extend typed settings (`pydantic-settings`) for tennis
+  API credentials with the same secret-redaction rules as Kalshi /
+  Supabase. *Verify:* unit test loads from a temp env file; secrets
+  absent from `repr` / logs.
+- [ ] **T0-3** Create `src/tennis/` package stubs per `TENNIS_PLAN.md`
+  §3 (`ingestion`, `features`, `models`, `markets`, `signals`,
+  `backtest`) plus mirrored `tests/tennis/`. *Verify:* imports cleanly
+  under `uv run`.
+- [ ] **T0-4** API-Tennis **trial smoke test** (manual or scripted,
+  gated on key presence): hit a cheap fixtures/rankings endpoint;
+  record coverage notes (ATP/WTA depth, rate limits) in
+  `docs/tennis/` without logging the key. *Gate: no bulk ingestion
+  before this passes.* *Verify:* smoke exits 0 with key; skips cleanly
+  without key.
+- [ ] **T0-5** Kalshi tennis **discovery spike**: list open markets for
+  `KXATPMATCH` and `KXWTAMATCH` via existing `KalshiClient` pagination;
+  write artifact `docs/tennis/m4_market_discovery.json` (or dated
+  equivalent) with series, sample event tickers, and `yes_sub_title`
+  examples. *Verify:* artifact committed with redacted/no secrets;
+  documents event pattern like `KXATPMATCH-26JUL27GIRHEW`.
+- [ ] **T0-6** Player alias / name-match **design note** (no full
+  implementation yet): how API-Tennis names, Kalshi `yes_sub_title`,
+  and abbreviations will reconcile; ambiguity policy (flag, don’t
+  guess). Record in `docs/tennis/` or a short section pointer in
+  `TENNIS_PLAN.md`. *Verify:* design reviewed; open questions listed.
+- [ ] **T0-7** Wire at least one tennis-scoped pytest smoke (settings +
+  package import). *Verify:* `uv run pytest tests/tennis` passes.
+
+## T-M1 — Tennis data → Supabase
+
+- [ ] **T1-1** Confirm provider decision in practice (API-Tennis primary;
+  Matchstat RapidAPI fallback criteria). Update `TENNIS_PLAN.md` §3a
+  if trial findings change cost/coverage. *Verify:* decision note dated.
+- [ ] **T1-2** Supabase migration(s) for core tennis tables:
+  `tennis_players`, `tennis_player_aliases`, `tennis_matches`,
+  `tennis_rankings` (RLS / server-only grants consistent with MLS
+  hygiene). *Verify:* applies on fresh local reset.
+- [ ] **T1-3** Provider-abstracted ingestion interface under
+  `src/tennis/ingestion/` (fetch → normalize → upsert) with API-Tennis
+  as first implementation. *Verify:* fixture-based unit tests; no live
+  API in CI.
+- [ ] **T1-4** Historical backfill for in-scope ATP/WTA singles (season
+  range from T0-4 findings). *Verify:* dry-run + idempotent re-run;
+  spot-check scores vs a public source; write
+  `docs/tennis/m1_backfill_validation.md`.
+- [ ] **T1-5** Freshness job design (cadence, re-fetch window,
+  observability) — implement or defer explicitly. *Verify:* design in
+  `TENNIS_PLAN.md` or `docs/tennis/`.
+- [ ] **T1-6** Owner decision: Challenger / ITF inclusion for Elo depth
+  (default recommendation: Tour-level ATP/WTA only for v1). *Verify:*
+  recorded under Open Questions / plan.
+
+## T-M2 — Features
+
+- [ ] **T2-1** Migration for `tennis_features` and
+  `tennis_ratings_state` (versioned). *Verify:* local migration applies.
+- [ ] **T2-2** Leakage-safe pre-match feature builds: ranking gaps,
+  surface, H2H, recent form, rest/days since last match, set-win rates
+  from prior matches only. Document “knowable before start” for each.
+  *Verify:* hand-computed fixture tests.
+- [ ] **T2-3** Automated leakage check: feature `as_of` strictly before
+  match start. *Verify:* deliberate leak fixture fails the suite.
+- [ ] **T2-4** Chronological Elo state population (career Elo first);
+  surface Elo state as a versioned follow-on in the same milestone if
+  capacity allows. *Verify:* deterministic rebuild; state at T uses only
+  matches before T.
+- [ ] **T2-5** Retirement / walkover handling policy encoded in feature
+  + rating updates (exclude vs. count as loss — pick one, test it).
+  *Verify:* fixtures cover retired matches.
+
+## T-M3 — Baseline models + walk-forward
+
+- [ ] **T3-1** Walk-forward backtest harness for binary match winner
+  (`src/tennis/backtest/`) with Brier / log loss / reliability; persist
+  `tennis_backtest_runs`. *Verify:* constant-probability dummy model
+  metrics match hand computation.
+- [ ] **T3-2** Rank / ranking-points baseline. *Verify:* reported via
+  harness.
+- [ ] **T3-3** Career Elo (538-style K schedule). *Verify:* beats rank
+  baseline on log loss / Brier on walk-forward (or document failure
+  honestly).
+- [ ] **T3-4** Surface Elo. *Verify:* compared to career Elo by surface
+  strata.
+- [ ] **T3-5** WElo (scoreline-weighted). *Verify:* ladder comparison
+  vs Elo / surface Elo.
+- [ ] **T3-6** Calibrated logistic or LightGBM challenger on leakage-safe
+  features; calibration fit on held-forward folds only. *Verify:*
+  reliability improves without catastrophic log-loss regression.
+- [ ] **T3-7** Market baseline stub that becomes active once T-M4
+  snapshots exist; always report edge vs Kalshi mid when data present.
+  *Verify:* harness skips cleanly before snapshots; compares after.
+
+## T-M4 — Kalshi tennis discovery / map / snapshot
+
+- [ ] **T4-1** Tennis discovery CLI/module wrapping `KalshiClient`
+  (`KXATPMATCH`, `KXWTAMATCH`); refresh
+  `docs/tennis/m4_market_discovery.json`. *Verify:* pagination stable;
+  group-by-event documented.
+- [ ] **T4-2** Snapshot persistence for tennis markets (tennis-prefixed
+  or sport-discriminated shared table — decide and migrate). *Verify:*
+  idempotent snapshot tests with fixtures.
+- [ ] **T4-3** Market ↔ `tennis_matches` mapping using
+  `tennis_player_aliases` + Kalshi `yes_sub_title`; ambiguous →
+  unmapped. *Verify:* fixture cases for clear match, ambiguous, and
+  missing alias.
+- [ ] **T4-4** Fee-aware market-implied probability helper for binary
+  tennis contracts (confirm against `TENNISMATCH.pdf` notes).
+  *Verify:* unit tests for mid / break-even math.
+- [ ] **T4-5** Defer props/futures: document secondary series (if any)
+  as out-of-scope for v1 mapping. *Verify:* discovery classifier marks
+  them non-primary.
+
+## T-M5 — Edge & paper signals
+
+- [ ] **T5-1** Edge computation: model P(win) vs fee-adjusted Kalshi
+  mid; persist edge observations. *Verify:* unit tests with synthetic
+  quotes.
+- [ ] **T5-2** Paper ledger for tennis (reuse MLS paper patterns;
+  separate rows / `sport` discriminant). *Verify:* replay test on
+  fixture window.
+- [ ] **T5-3** Paper report CLI + go/no-go writeup
+  `docs/tennis/m5_go_no_go_recommendation.md`. *Verify:* report runs
+  on empty and non-empty ledgers; recommendation is explicit.
+- [ ] **T5-4** **No live orders** in this milestone — assert execute
+  paths remain disabled for tennis. *Verify:* flag default false /
+  dry-run only.
+
+## T-M6 — Board / buy indicator *(optional)*
+
+- [ ] **T6-1** Score upcoming mapped matches with best calibrated
+  pre-match model. *Verify:* predictions upsert for scheduled matches
+  only from finished-history fits.
+- [ ] **T6-2** Board CLI (table + JSON): players, start, model P,
+  market break-even, BUY/PASS via policy thresholds (indicator only).
+  *Verify:* smoke command documented in this file when implemented.
+- [ ] **T6-3** Optional CSV under gitignored `data/`. *Verify:* path
+  gitignored.
+
+## T-M7 — Gated live execution
+
+- [ ] **T7-1** Owner decision: shared vs tennis-only bankroll / risk
+  limits. Record in `TENNIS_PLAN.md` Open Questions → Decisions.
+- [ ] **T7-2** Wire tennis into risk guards / kill switches (reuse MLS
+  patterns; separate enable flag e.g. `tennis_live_orders=false`).
+  *Verify:* unit tests for limit breaches.
+- [ ] **T7-3** Dry-run execute path against Kalshi tennis tickers.
+  *Verify:* no real orders; ledger/audit shape reviewed.
+- [ ] **T7-4** Ops notes for enable/disable, key rotation, kill
+  (`docs/tennis/` or pointer to shared ops runbook section).
+  *Verify:* checklist exists before any live flag flip.
+- [ ] **T7-5** Live enable only after paper gates + explicit owner
+  sign-off. *Verify:* written approval recorded; default remains off.
+
+## T-M7.5 — Set-loss / live second stage *(research)*
+
+- [ ] **T7.5-1** Literature + Kalshi live-market feasibility note
+  (what series/tickers update in-play, if any). *Verify:* short doc in
+  `docs/tennis/`.
+- [ ] **T7.5-2** Offline mid-match / set-loss dataset and baseline
+  model (no production trading). *Verify:* walk-forward metrics only.
+- [ ] **T7.5-3** Compare to live or next-snapshot Kalshi prices after
+  fees; honest ROI assessment. *Verify:* go/no-go artifact; **default
+  no-go** unless edge survives.
+- [ ] **T7.5-4** If no-go, leave Stage 2 parked; do not couple into
+  T-M7 live path.
+
+## Open / blocked
+
+- API-Tennis key not yet in repo secrets — blocks T0-4 live smoke and
+  T-M1 backfill.
+- MLS `PLAN.md` / `TASKS.md` remain source of truth for soccer; tennis
+  docs must not be merged into them.
+- Optional `AGENTS.md` pointer to tennis docs requires owner sign-off.
