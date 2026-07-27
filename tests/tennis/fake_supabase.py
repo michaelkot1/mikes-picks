@@ -20,6 +20,8 @@ class FakeTable:
     _op: str | None = None
     _payload: dict[str, Any] | None = None
     _on_conflict: list[str] = field(default_factory=list)
+    _order_by: list[tuple[str, bool]] = field(default_factory=list)
+    _range: tuple[int, int] | None = None
 
     def select(self, *_cols: str) -> FakeTable:
         self._op = "select"
@@ -27,6 +29,15 @@ class FakeTable:
 
     def eq(self, column: str, value: Any) -> FakeTable:
         self._filters.append((column, value))
+        return self
+
+    def order(self, column: str, *, desc: bool = False) -> FakeTable:
+        self._order_by.append((column, desc))
+        return self
+
+    def range(self, start: int, stop: int) -> FakeTable:
+        # Mirrors PostgREST: inclusive zero-based row offsets.
+        self._range = (start, stop)
         return self
 
     def insert(self, payload: dict[str, Any]) -> FakeTable:
@@ -53,6 +64,11 @@ class FakeTable:
                 for row in self.rows
                 if all(row.get(col) == val for col, val in self._filters)
             ]
+            for column, desc in reversed(self._order_by):
+                data = sorted(data, key=lambda row: row.get(column), reverse=desc)
+            if self._range is not None:
+                start, stop = self._range
+                data = data[start : stop + 1]
             return FakeResult(data=[dict(row) for row in data])
         if self._op == "insert":
             row = dict(self._payload or {})

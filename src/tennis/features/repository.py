@@ -1,4 +1,8 @@
-"""Supabase I/O boundary for tennis feature and rating materialization."""
+"""Supabase I/O boundary for tennis feature and rating materialization.
+
+Supabase caps responses at 1000 rows by default, so ``load_matches`` and
+``load_rankings`` page with ``order`` + ``range`` until a short page arrives.
+"""
 
 from __future__ import annotations
 
@@ -9,10 +13,14 @@ from tennis.features.builder import FeatureRow, RankingRecord, TennisMatchRecord
 from tennis.features.ratings import RatingState
 from tennis.features.validation import validate_feature_rows
 
+DEFAULT_PAGE_SIZE = 1000
+
 
 class SupabaseTable(Protocol):
     def select(self, *args: Any, **kwargs: Any) -> Any: ...
     def upsert(self, *args: Any, **kwargs: Any) -> Any: ...
+    def order(self, *args: Any, **kwargs: Any) -> Any: ...
+    def range(self, *args: Any, **kwargs: Any) -> Any: ...
     def execute(self) -> Any: ...
 
 
@@ -21,18 +29,22 @@ class SupabaseClient(Protocol):
 
 
 class TennisFeatureRepository:
-    def __init__(self, client: SupabaseClient) -> None:
+    def __init__(
+        self,
+        client: SupabaseClient,
+        *,
+        page_size: int = DEFAULT_PAGE_SIZE,
+    ) -> None:
         self._client = client
+        self._page_size = page_size
 
     def load_matches(self) -> list[TennisMatchRecord]:
-        result = (
-            self._client.table("tennis_matches")
-            .select(
-                "id,season,scheduled_start_at,player_a_id,player_b_id,"
-                "status,surface,set_scores,winner_player_id,"
-                "is_retirement,is_walkover"
-            )
-            .execute()
+        rows = self._paginate(
+            "tennis_matches",
+            "id,season,scheduled_start_at,player_a_id,player_b_id,"
+            "status,surface,set_scores,winner_player_id,"
+            "is_retirement,is_walkover",
+            order_columns=("scheduled_start_at", "id"),
         )
         return [
             TennisMatchRecord(
@@ -48,14 +60,14 @@ class TennisFeatureRepository:
                 is_retirement=bool(row.get("is_retirement") or False),
                 is_walkover=bool(row.get("is_walkover") or False),
             )
-            for row in (getattr(result, "data", None) or [])
+            for row in rows
         ]
 
     def load_rankings(self) -> list[RankingRecord]:
-        result = (
-            self._client.table("tennis_rankings")
-            .select("player_id,as_of_date,tour,rank,points")
-            .execute()
+        rows = self._paginate(
+            "tennis_rankings",
+            "player_id,as_of_date,tour,rank,points",
+            order_columns=("as_of_date", "player_id"),
         )
         return [
             RankingRecord(
@@ -65,7 +77,7 @@ class TennisFeatureRepository:
                 rank=int(row["rank"]),
                 points=_optional_int(row.get("points")),
             )
-            for row in (getattr(result, "data", None) or [])
+            for row in rows
         ]
 
     def upsert_features(
@@ -89,6 +101,27 @@ class TennisFeatureRepository:
                 on_conflict="player_id,as_of_at,model_version",
             ).execute()
         return len(states)
+
+    def _paginate(
+        self,
+        table: str,
+        columns: str,
+        *,
+        order_columns: tuple[str, ...],
+    ) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        offset = 0
+        while True:
+            query = self._client.table(table).select(columns)
+            for column in order_columns:
+                query = query.order(column)
+            result = query.range(offset, offset + self._page_size - 1).execute()
+            page = getattr(result, "data", None) or []
+            rows.extend(page)
+            if len(page) < self._page_size:
+                break
+            offset += self._page_size
+        return rows
 
 
 def _parse_datetime(value: object) -> datetime:
