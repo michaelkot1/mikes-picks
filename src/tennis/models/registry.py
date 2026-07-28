@@ -3,11 +3,15 @@
 Resolves in-repo ``BinaryMatchModel`` implementations. Board and Streamlit
 display call ``create_model`` / ``fit_registered_model`` instead of hardcoding
 ``CareerEloModel``. Default remains ``tennis-elo-career-v1``.
+
+Set-score models (T9-F11) live in a parallel registry because they return a
+scoreline distribution rather than ``P(player_a wins)`` — mixing them into
+``_FACTORIES`` would break every caller that expects a float.
 """
 
 from __future__ import annotations
 
-from typing import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Callable, Mapping, Sequence
 
 from tennis.features.builder import RankingRecord, TennisMatchRecord
 from tennis.models.base import BinaryMatchModel
@@ -17,11 +21,16 @@ from tennis.models.logistic import LogisticFeatureModel
 from tennis.models.market import MarketImpliedModel
 from tennis.models.rank import RankBaselineModel
 
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from tennis.models.set_score import SetScoreModel
+
 # Keep in sync with tennis.signals.predict.DEFAULT_PAPER_MODEL_VERSION
 # (avoid importing signals here — circular with models ↔ backtest ↔ signals).
 _DEFAULT_MODEL_VERSION = "tennis-elo-career-v1"
+_DEFAULT_SET_SCORE_VERSION = "tennis-setscore-elo-v1"
 
 ModelFactory = Callable[..., BinaryMatchModel]
+SetScoreModelFactory = Callable[..., "SetScoreModel"]
 
 # Versions that need ranking rows at construction time.
 _RANKING_DEPENDENT = frozenset(
@@ -149,13 +158,94 @@ _FACTORIES: dict[str, ModelFactory] = {
     "tennis-constant-v1": _constant,
 }
 
+
+def _setscore_elo(**kwargs: object) -> "SetScoreModel":
+    # Imported lazily: tennis.models.set_score reads set parsing helpers from
+    # tennis.backtest, which imports tennis.models at module scope.
+    from tennis.models.set_score import EloSetScoreModel
+
+    return EloSetScoreModel(**kwargs)  # type: ignore[arg-type]
+
+
+SET_SCORE_FACTORIES: dict[str, SetScoreModelFactory] = {
+    "tennis-setscore-elo-v1": _setscore_elo,
+}
+
+
+def list_set_score_versions() -> list[str]:
+    """Stable, sorted list of registered set-score ``model_version`` strings."""
+    return sorted(SET_SCORE_FACTORIES)
+
+
+def is_set_score_registered(model_version: str) -> bool:
+    return model_version in SET_SCORE_FACTORIES
+
+
+def default_set_score_version() -> str:
+    return _DEFAULT_SET_SCORE_VERSION
+
+
+def create_set_score_model(
+    model_version: str,
+    *,
+    min_prior_matches: int | None = None,
+    min_prior_sets: int | None = None,
+) -> "SetScoreModel":
+    """Instantiate a registered set-score model (unfitted).
+
+    The sufficiency thresholds are overridable because LiveTennis history is
+    thin: the conservative default skips most of a real slate.
+    """
+    factory = SET_SCORE_FACTORIES.get(model_version)
+    if factory is None:
+        known = ", ".join(list_set_score_versions())
+        raise UnknownModelVersionError(
+            f"unknown set-score model_version {model_version!r}; known: {known}"
+        )
+    kwargs: dict[str, object] = {}
+    if min_prior_matches is not None:
+        kwargs["min_prior_matches"] = int(min_prior_matches)
+    if min_prior_sets is not None:
+        kwargs["min_prior_sets"] = int(min_prior_sets)
+    model = factory(**kwargs)
+    if model.model_version != model_version:
+        raise RuntimeError(
+            f"factory for {model_version!r} produced "
+            f"model_version={model.model_version!r}"
+        )
+    return model
+
+
+def fit_registered_set_score_model(
+    model_version: str,
+    train: Sequence[TennisMatchRecord],
+    *,
+    min_prior_matches: int | None = None,
+    min_prior_sets: int | None = None,
+) -> "SetScoreModel":
+    """Create + fit a registered set-score model on ``train``."""
+    model = create_set_score_model(
+        model_version,
+        min_prior_matches=min_prior_matches,
+        min_prior_sets=min_prior_sets,
+    )
+    model.fit(train)
+    return model
+
+
 __all__ = [
+    "SET_SCORE_FACTORIES",
     "UnknownModelVersionError",
     "create_model",
+    "create_set_score_model",
     "default_model_version",
+    "default_set_score_version",
     "fit_registered_model",
+    "fit_registered_set_score_model",
     "is_registered",
+    "is_set_score_registered",
     "list_model_versions",
+    "list_set_score_versions",
     "needs_market_implied",
     "needs_rankings",
 ]

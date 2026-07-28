@@ -1,4 +1,4 @@
-"""Tennis signals CLI: board, edges, paper, report, review, gated execute.
+"""Tennis signals CLI: board, edges, paper, report, review, set-score, execute.
 
 Board (T6-2) fits the best calibrated model on finished history, scores
 today's scheduled mapped matches, and renders a BUY/PASS decision table.
@@ -8,18 +8,22 @@ still uses a today∪today+1 window for map/board discovery; execute applies
 an additional exact-UTC-today filter. Pass ``--all-open`` only for deliberate
 historical scoring. Paper replay may use a fixture window independent of
 today-only. Review (T8-5) scores **all** persisted predictions vs finished
-outcomes (not only accepted paper trades). Live POSTs require
-``tennis_live_orders=true`` (default false; independent of MLS
-``live_orders``).
+outcomes (not only accepted paper trades). Set-score (T9-F11) predicts a
+best-of-3 scoreline distribution for a day's matches straight from
+``tennis_matches`` — no Kalshi mapping required, no market comparison, and
+no trade signal. Live POSTs require ``tennis_live_orders=true`` (default
+false; independent of MLS ``live_orders``).
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 from markets.models import MarketSnapshot
@@ -191,6 +195,55 @@ def build_parser() -> argparse.ArgumentParser:
         help="include per-prediction scored rows in JSON output",
     )
 
+    set_score = sub.add_parser(
+        "set-score",
+        help=(
+            "best-of-3 set-score distribution for a day's matches "
+            "(no market data, no orders — diagnostics only)"
+        ),
+    )
+    set_score.add_argument(
+        "--model-version",
+        default=None,
+        help="set-score model_version (default: tennis-setscore-elo-v1)",
+    )
+    set_score.add_argument(
+        "--today",
+        type=str,
+        default=None,
+        help="freeze UTC today as YYYY-MM-DD (tests / replay)",
+    )
+    set_score.add_argument(
+        "--min-prior-matches",
+        type=int,
+        default=None,
+        help=(
+            "per-player prior clean matches required to score (model default: 5). "
+            "LiveTennis history is thin — lower this to trade coverage for noise."
+        ),
+    )
+    set_score.add_argument(
+        "--min-prior-sets",
+        type=int,
+        default=None,
+        help="per-player prior completed sets required to score (model default: 10)",
+    )
+    set_score.add_argument(
+        "--csv",
+        default=None,
+        help="optional CSV path under data/boards/ (gitignored)",
+    )
+    set_score.add_argument(
+        "--json-out",
+        default=None,
+        help="optional JSON path under data/boards/ (gitignored)",
+    )
+    set_score.add_argument(
+        "--include-skips",
+        action="store_true",
+        help="list every skipped match with its reason",
+    )
+
     execute = sub.add_parser(
         "execute",
         help=(
@@ -284,6 +337,8 @@ def _dispatch(
         return _run_report(args, client)
     if args.command == "review":
         return _run_review(args, client)
+    if args.command == "set-score":
+        return _run_set_score(args, client)
     if args.command == "execute":
         return _run_execute(
             args, settings, client, kalshi_client=kalshi_client
@@ -812,6 +867,169 @@ def _run_review(args: argparse.Namespace, client: Any) -> dict[str, Any]:
     if getattr(args, "include_rows", False):
         payload["rows"] = [row.to_dict() for row in scored]
     return payload
+
+
+_SET_SCORE_COLUMNS = (
+    "match_id",
+    "kickoff_at",
+    "status",
+    "player_a",
+    "player_b",
+    "best_of",
+    "p_match_a",
+    "p_set_a",
+    "p_2_0",
+    "p_2_1",
+    "p_1_2",
+    "p_0_2",
+    "most_likely_scoreline",
+    "expected_sets",
+    "expected_total_games",
+)
+
+
+def _run_set_score(args: argparse.Namespace, client: Any) -> dict[str, Any]:
+    """T9-F11: score one day's matches with a best-of-3 set-score model.
+
+    History is restricted to finished matches that started strictly before
+    the target UTC day, so same-day results can never leak into the fit.
+    """
+    from tennis.models.registry import (
+        default_set_score_version,
+        fit_registered_set_score_model,
+    )
+    from tennis.signals.board_data import (
+        _load_all_tennis_matches as _shared_load,
+        _player_display_names as _shared_names,
+    )
+
+    version = str(args.model_version or default_set_score_version())
+    day = (
+        _parse_today(args.today)
+        if args.today
+        else datetime.now(timezone.utc).date()
+    )
+    day_start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+    day_end = day_start + timedelta(days=1)
+
+    all_matches, _ = _shared_load(client)
+    history = [
+        match
+        for match in all_matches
+        if match.is_finished
+        and match.scheduled_start_at.astimezone(timezone.utc) < day_start
+    ]
+    targets = sorted(
+        (
+            match
+            for match in all_matches
+            if day_start
+            <= match.scheduled_start_at.astimezone(timezone.utc)
+            < day_end
+        ),
+        key=lambda match: (match.scheduled_start_at, match.id),
+    )
+
+    model = fit_registered_set_score_model(
+        version,
+        history,
+        min_prior_matches=args.min_prior_matches,
+        min_prior_sets=args.min_prior_sets,
+    )
+    names = _shared_names(client)
+
+    rows: list[dict[str, Any]] = []
+    skips: list[dict[str, Any]] = []
+    skipped_by_reason: dict[str, int] = {}
+    for match in targets:
+        prediction = model.predict_set_score(match)
+        if prediction is None:
+            reason = model.skip_reason(match) or "model_returned_none"
+            code = reason.split(":", 1)[0]
+            skipped_by_reason[code] = skipped_by_reason.get(code, 0) + 1
+            skips.append(
+                {
+                    "match_id": match.id,
+                    "player_a": names.get(match.player_a_id, match.player_a_id),
+                    "player_b": names.get(match.player_b_id, match.player_b_id),
+                    "kickoff_at": match.scheduled_start_at.isoformat(),
+                    "status": match.status,
+                    "reason": reason,
+                }
+            )
+            continue
+        probabilities = prediction.scoreline_probabilities
+        rows.append(
+            {
+                "match_id": match.id,
+                "kickoff_at": match.scheduled_start_at.isoformat(),
+                "status": match.status,
+                "player_a": names.get(match.player_a_id, match.player_a_id),
+                "player_b": names.get(match.player_b_id, match.player_b_id),
+                "best_of": prediction.best_of,
+                "p_match_a": round(prediction.p_match_a, 4),
+                "p_set_a": round(prediction.p_set_a, 4),
+                "p_2_0": round(probabilities["2-0"], 4),
+                "p_2_1": round(probabilities["2-1"], 4),
+                "p_1_2": round(probabilities["1-2"], 4),
+                "p_0_2": round(probabilities["0-2"], 4),
+                "most_likely_scoreline": prediction.most_likely_scoreline(),
+                "expected_sets": round(prediction.expected_sets, 3),
+                "expected_total_games": round(prediction.expected_total_games, 2),
+            }
+        )
+
+    payload: dict[str, Any] = {
+        "command": "set-score",
+        "model_version": version,
+        "today": str(day),
+        "history_matches": len(history),
+        # Only clean matches with parseable sets can inform the fit; the raw
+        # finished count overstates how much the model actually learned from.
+        "history_clean_matches": sum(
+            1 for match in history if match.counts_for_strength
+        ),
+        "slate_matches": len(targets),
+        "predicted": len(rows),
+        "skipped": len(skips),
+        "skipped_by_reason": dict(sorted(skipped_by_reason.items())),
+        "sufficiency": {
+            "min_prior_matches": args.min_prior_matches,
+            "min_prior_sets": args.min_prior_sets,
+        },
+        "live_orders": LIVE_ORDERS_ENABLED,
+        "tennis_live_orders": False,
+        "persisted": False,
+        "note": (
+            "Set-score distributions are diagnostics — Kalshi has no primary "
+            "per-set market and these are not trade signals."
+        ),
+        "predictions": rows,
+    }
+    if args.include_skips:
+        payload["skips"] = skips
+    if args.csv:
+        payload["csv"] = _write_set_score_csv(rows, args.csv)
+    if args.json_out:
+        target = Path(args.json_out)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps({**payload, "skips": skips}, sort_keys=True, default=str),
+            encoding="utf-8",
+        )
+        payload["json_out"] = str(target)
+    return payload
+
+
+def _write_set_score_csv(rows: list[dict[str, Any]], path: str) -> str:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(_SET_SCORE_COLUMNS))
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+    return str(target)
 
 
 def _load_match_rows_for_review(client: Any) -> list[dict[str, Any]]:

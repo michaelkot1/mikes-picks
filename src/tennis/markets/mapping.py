@@ -35,6 +35,9 @@ class TennisMatchRow:
     player_b_id: str
     status: str
     set_scores: object | None = None
+    tournament_name: str | None = None
+    surface: str | None = None
+    winner_player_id: str | None = None
 
 
 @dataclass(frozen=True)

@@ -7,7 +7,8 @@ from datetime import date, datetime, timezone
 
 from fake_supabase import FakeTennisSupabaseClient
 from settings import Settings
-from tennis.signals.board_data import assemble_board
+from tennis.signals import board_data
+from tennis.signals.board_data import assemble_board, clear_fitted_model_cache
 from tennis.signals.cli import main
 
 
@@ -38,6 +39,7 @@ def _seed_board_fixture(client: FakeTennisSupabaseClient) -> None:
                 "winner_player_id": "player-x" if i % 2 == 0 else "player-y",
                 "is_retirement": False,
                 "is_walkover": False,
+                "updated_at": f"2026-07-{10 + i}T20:00:00Z",
             }
         )
     client.tables["tennis_matches"].append(
@@ -49,9 +51,11 @@ def _seed_board_fixture(client: FakeTennisSupabaseClient) -> None:
             "status": "scheduled",
             "season": 2026,
             "surface": "hard",
+            "tournament_name": "ATP Washington",
             "winner_player_id": None,
             "is_retirement": False,
             "is_walkover": False,
+            "updated_at": "2026-07-19T12:00:00Z",
         }
     )
     client.tables["tennis_player_aliases"].append(
@@ -107,6 +111,8 @@ def test_assemble_board_matches_cli_shape() -> None:
     assert row.decision in ("BUY", "PASS")
     assert row.policy_phase == "pre_kickoff"
     assert row.status == "scheduled"
+    assert row.tournament_name == "ATP Washington"
+    assert row.surface == "hard"
     payload = result.to_payload()
     assert "board_computed_at" in payload
     assert (
@@ -191,3 +197,68 @@ def test_cli_model_version_constant(capsys) -> None:
 def test_settings_live_orders_untouched() -> None:
     settings = _settings()
     assert settings.tennis_live_orders is False
+
+
+def test_assemble_board_reuses_fitted_model_cache(monkeypatch) -> None:
+    client = FakeTennisSupabaseClient()
+    _seed_board_fixture(client)
+    clear_fitted_model_cache()
+    calls: list[str] = []
+    original = board_data.fit_registered_model
+
+    def _counting_fit(version, *args, **kwargs):
+        calls.append(version)
+        return original(version, *args, **kwargs)
+
+    monkeypatch.setattr(board_data, "fit_registered_model", _counting_fit)
+    kwargs = dict(
+        client=client,
+        settings=_settings(),
+        model_version="tennis-constant-v1",
+        today=date(2026, 7, 19),
+        now=datetime(2026, 7, 19, 12, 0, tzinfo=timezone.utc),
+    )
+    assemble_board(**kwargs)
+    assemble_board(**kwargs)
+    assert calls == ["tennis-constant-v1"]
+    clear_fitted_model_cache()
+
+
+def test_assemble_board_cache_invalidates_on_new_finished_match(monkeypatch) -> None:
+    client = FakeTennisSupabaseClient()
+    _seed_board_fixture(client)
+    clear_fitted_model_cache()
+    calls: list[str] = []
+    original = board_data.fit_registered_model
+
+    def _counting_fit(version, *args, **kwargs):
+        calls.append(version)
+        return original(version, *args, **kwargs)
+
+    monkeypatch.setattr(board_data, "fit_registered_model", _counting_fit)
+    kwargs = dict(
+        client=client,
+        settings=_settings(),
+        model_version="tennis-constant-v1",
+        today=date(2026, 7, 19),
+        now=datetime(2026, 7, 19, 12, 0, tzinfo=timezone.utc),
+    )
+    assemble_board(**kwargs)
+    client.tables["tennis_matches"].append(
+        {
+            "id": "finished-extra",
+            "scheduled_start_at": "2026-07-18T18:00:00Z",
+            "player_a_id": "player-x",
+            "player_b_id": "player-y",
+            "status": "finished",
+            "season": 2026,
+            "surface": "hard",
+            "winner_player_id": "player-x",
+            "is_retirement": False,
+            "is_walkover": False,
+            "updated_at": "2026-07-18T20:00:00Z",
+        }
+    )
+    assemble_board(**kwargs)
+    assert len(calls) == 2
+    clear_fitted_model_cache()

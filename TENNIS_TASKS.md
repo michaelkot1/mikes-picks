@@ -9,7 +9,13 @@ This vertical is **parallel to** MLS (`TASKS.md`) — do not check off
 soccer tasks here, and do not implement tennis by mutating soccer
 tables/models.
 
-**Current milestone: T-M9 — Live odds display (display-only; live orders remain off).**
+**Current focus: post–T-M9 follow-ups** (T-M9 display + card-first polish
+landed; live orders remain off). Bake-off snapshot for **2026-07-27** is
+stored — **partial scoring in progress** (**91 / 268** scored after day
+backfill; ~177 still unscored; market mid sparse). Re-run review as more
+finish per `docs/tennis/bakeoff_2026-07-27.md`. Board shows winner vs model
+correct/missed plus Freeze today / Refresh results (+ optional Auto-refresh).
+Board face stays switchable until review picks a primary.
 
 ## T-M0 — Bootstrap
 
@@ -374,8 +380,10 @@ display ≠ Stage 2 trading (T-M7.5 stays NO-GO).
   players, kickoff, status, set_scores; no fake match clock; no order
   buttons. *Verify:* documented launch command; owner can read BUY vs
   PASS without CLI.
-  → `python -m tennis.display` (or `streamlit run …`); package under
-  `src/tennis/display/`.
+  → `uv run python -m tennis.display` → `:8010`; package under
+  `src/tennis/display/`. **Card-first polish (2026-07-27):** single
+  primary model on the face; Live / Upcoming sections; search / sort /
+  live filter; PASS collapsed — see Follow-ups.
 - [x] **T9-6** **Post-kickoff / live edge policy** per plan: pre-kickoff
   full BUY/PASS; in-play show model P + live mid + scores but do **not**
   silently treat live mid vs pre-match model as a fresh Stage 1 BUY
@@ -388,11 +396,165 @@ display ≠ Stage 2 trading (T-M7.5 stays NO-GO).
   switching models changes probabilities/decisions only; adding a
   third registered model needs registry entry + selector option only
   (extensibility acceptance — no display rewrite).
+  → Demoted to sidebar **Research** expander (2026-07-27); primary face
+  stays `tennis-elo-career-v1` until bake-off review.
 - [x] **T9-8** Ops smoke + docs: one-command launch; today-UTC path
   (optionally chain after paper-demo refresh); capture honest notes in
   `docs/tennis/m9_display_smoke.md` (counts, refresh, policy). Assert
   `tennis_live_orders` remains false and no execute UI. *Verify:*
   smoke checklist runnable; docs committed with redacted/no secrets.
+
+## Follow-ups (post–T-M9; not a new milestone)
+
+### Landed 2026-07-27 (record)
+
+- [x] **Bake-off snapshot 2026-07-27** — all registered models persisted via
+  `tennis.signals board --persist`. Counts ≈ **47** preds each for
+  constant / elo-career / elo-surface / logistic / welo; market-implied
+  **6**; rank-baseline initially **0** then **20** after the rankings PIT
+  fix. Artifacts (gitignored `data/boards/`):
+  `tennis_board_2026-07-27_*.csv`,
+  `tennis_board_2026-07-27_ALL_MODELS.csv`,
+  `bakeoff_2026-07-27_*.json*`. Logistic bake-off is **logistic minus
+  rankings** (ranking coefficient was 0 historically). Most matches were
+  unfinished at snapshot time — scoring deferred (see Next).
+  **Verification + tomorrow runbook:** `docs/tennis/bakeoff_2026-07-27.md`.
+- [x] **Rankings PIT fix** — switched from `as_of_date < match_date` to
+  capture-instant (`updated_at` → `RankingRecord.captured_at`) vs kickoff
+  via `ranking_known_before` (`src/tennis/features/builder.py`; consumers
+  in `models/rank.py`, `features/repository.py`). Provider has no
+  publication date; **path B** chosen intentionally. Daily rankings cron
+  still required for backtestability.
+- [x] **T-M9 UI polish (card-first board)** — Streamlit redesigned: single
+  primary model (`tennis-elo-career-v1`) on the face; model compare demoted
+  to sidebar Research expander; match cards with two-sided probs, Kalshi
+  BE, edge, pick / No trade; Live then Upcoming; search / sort / live
+  filter; PASS collapsed. Green tracks the *pick* (tradeable side), not
+  always the model favorite. Launch: `uv run python -m tennis.display` →
+  `:8010`. Edge / `EntryPolicy` math untouched; display still
+  `persist=False`. Live orders stay OFF.
+- **Product direction (owner):** focus on **one** model done extremely
+  well for profitability; multi-model is bake-off / research only. UI
+  inspired by sports-ai.dev (card grid, not a multi-model dashboard).
+
+### Next (unchecked) — post T-M9 workstream
+
+Runbook for tomorrow's scoring: `docs/tennis/bakeoff_2026-07-27.md`.
+
+1. [ ] **T9-F1 — Score bake-off day 2026-07-27** — after the slate
+   finishes, run `uv run python -m tennis.signals review --day 2026-07-27`
+   per model (`--model-version …`). Pick primary by **Brier / log loss +
+   edge vs Kalshi mid**, not raw accuracy. Record winner in
+   `docs/tennis/bakeoff_2026-07-27.md` (or a dated follow-up note).
+   Default remains `tennis-elo-career-v1` until review says otherwise.
+   *Status 2026-07-27 evening:* **partial — 91 / 268 scored** after day
+   backfill; re-run as more matches finish (~177 unscored; market mid
+   sparse). **Do not mark F1 done** until a fuller slate is scored.
+   Board results strip + Refresh results support comparing finished
+   matches while F1 stays open.
+2. [x] **T9-F2 — Keep board face switchable (current)** — Research selector
+   may change the displayed model; **do not lock** until bake-off completes.
+   Verified on `cursor/t-m9-live-odds-display` (`display/app.py` sidebar).
+3. [ ] **T9-F3 — Lock face to primary (after bake-off)** — **blocked** until
+   T9-F1 picks a winner: default Streamlit face to primary; Research =
+   compare-only. Owner sign-off before implementing.
+4. [x] **T9-F4 — Explicit `captured_at` on `tennis_rankings`** — Supabase
+   migration + ingestion write + prefer over `updated_at` in PIT
+   (`ranking_known_before`). Path B (`updated_at` as capture instant)
+   remains as fallback for pre-migration rows. **Landed**
+   `cursor/t9-f4-f7-f9-followups`; **remote migration applied** 2026-07-27
+   (`add_tennis_rankings_captured_at`; backfill verified).
+5. [x] **T9-F5 — Daily rankings ingestion cron** — morning job before first
+   kickoff (PIT backtestability after capture-instant fix). **Landed**
+   `cursor/t9-f4-f7-f9-followups` — `uv run python -m tennis.ingestion rankings
+   --allow-live`; runbook in `docs/tennis/m1_freshness_design.md`. **Ran once**
+   2026-07-27 (`rankings_upserted=180`). Scheduler wiring (cron / GH Action)
+   still manual.
+6. [x] **T9-F6 — Widen ranking coverage / pagination** — more players in
+   `tennis_rankings` so rank-baseline covers more of the Kalshi slate.
+   **Landed** — default 12 pages (2400 rows/tour); override
+   `LIVETENNIS_RANKINGS_MAX_PAGES`.
+7. [x] **T9-F7 — Cache fitted models** — speed Streamlit reruns (~60s Elo
+   fit on refresh). **Landed** `cursor/t9-f4-f7-f9-followups` — module-level
+   cache in `board_data.py` keyed on train count + rankings digest.
+8. [ ] **T9-F8 — Demote non-primary models to research-only** — **blocked**
+   until after T9-F1; keep compare path; do **not** enable live orders.
+9. [x] **T9-F9 — Toolbar filters** — `tournament_name` + `surface` on
+   `TennisBoardRow` / cards. **Landed** `cursor/t9-f4-f7-f9-followups`.
+10. [ ] **T9-F10 — Match-center expander** (later) — deeper per-match detail.
+11. [x] **T9-F11 — Set-score predictions + blind test** — first non-binary
+    tennis target: a best-of-3 scoreline distribution
+    (`2-0 / 2-1 / 1-2 / 0-2`) with per-set win probability and expected
+    total games. **Landed** `cursor/t9-f11-set-score-predictions`.
+    - Model `tennis-setscore-elo-v1` (`src/tennis/models/set_score.py`):
+      career-Elo `P` → per-set `s` via `P = s²(3 − 2s)` → scoreline split
+      between straight sets and a decider using the empirical straight-set
+      rate. Conditioning preserves the match-winner marginal exactly, so
+      the set layer cannot degrade match-level calibration.
+    - Blind test `uv run python -m tennis.backtest set-score --folds 5`
+      (`src/tennis/backtest/set_score.py` + `cli.py`); reuses
+      `harness.generate_folds`, so chronology logic is not forked.
+      Multiclass log loss / Brier, exact-scoreline hit rate, per-set winner
+      accuracy, games MAE, plus a match-winner summary.
+    - Slate command `uv run python -m tennis.signals set-score --today
+      YYYY-MM-DD`; history is restricted to matches starting strictly
+      before the target UTC day. Output is JSON / CSV under gitignored
+      `data/boards/` — **no Supabase write, no migration** (the multiclass
+      run does not fit `tennis_backtest_runs`).
+    - `best_of` is now loaded into `TennisMatchRecord` (it was written by
+      ingestion but never read back), so best-of-5 is skipped explicitly
+      instead of being scored in the wrong scoreline space.
+    - **Result 2026-07-28 — the baseline loses to a trivial benchmark.**
+      Walk-forward, 5 folds, 3 699 finished matches (2 972 with a usable
+      best-of-3 scoreline), scored against a prior-frequency baseline on
+      *identical* folds:
+
+      | model | n | mc log loss | mc Brier | exact hit | games MAE | match Brier |
+      | --- | --- | --- | --- | --- | --- | --- |
+      | prior-frequency baseline | 2 426 | **1.199** | **0.653** | **0.490** | 4.85 | **0.239** |
+      | `tennis-setscore-elo-v1` (gate 0/0) | 2 426 | 1.213 | 0.666 | 0.452 | **4.42** | 0.248 |
+      | `tennis-setscore-elo-v1` (gate 2/4) | 455 | 1.257 | 0.684 | 0.446 | 4.61 | 0.247 |
+      | `tennis-setscore-elo-v1` (gate 5/10) | 43 | 1.517 | 0.791 | 0.302 | 5.86 | 0.245 |
+
+      It wins only on expected-games MAE. **Root cause is the data regime,
+      not the parameterization:** 3 041 distinct players across 3 699
+      finished matches, only 417 with ≥5 matches in the whole window, so
+      per-player Elo has almost nothing to learn — every 2026-07-28
+      prediction lands within 0.15 of a coin flip. There is also a strong
+      `player_a`-slot bias (A wins ~60% of eligible matches) that the
+      frequency baseline exploits for free and a per-player model does not.
+      **Do not treat set-score output as a signal.**
+    - Sufficiency defaults (≥5 prior clean matches **and** ≥10 prior sets
+      per player) score only 43 of 3 000+ eval matches and 2 of the 81
+      matches on 2026-07-28, so `--min-prior-matches` / `--min-prior-sets`
+      are exposed on both CLIs. Defaults stay conservative.
+    - Data note: the observed straight-sets share is **79.9%**, well above
+      the ~65–70% expected for best-of-3 tennis. Either LiveTennis is
+      truncating `set_scores` on some three-set matches or the ITF-heavy
+      coverage genuinely skews that way — worth confirming before anyone
+      builds on set-count numbers.
+
+### Task candidates surfaced by T9-F11 (not fixed inline)
+
+- **Backfill dies on long runs.** `tennis.ingestion backfill --from
+  2026-04-01 --to 2026-07-28 --allow-live` ran ~17 min then failed with
+  `RemoteProtocolError: ConnectionTerminated last_stream_id:19999` — the
+  Supabase HTTP/2 connection hits its max-stream count because every row is
+  a separate request. Partial writes landed (finished matches 2 595 →
+  3 699). Needs batched upserts and/or client recycling, plus resumability.
+  Note the CLI is piped in runbooks, so the non-zero exit is easy to miss.
+- **`player_a`-slot bias.** Player A wins ~60% of eligible matches, so slot
+  order carries information no per-player model uses. Either normalize slot
+  assignment at ingest or add an explicit slot feature — and re-check
+  whether existing match-winner metrics are partly measuring this.
+- **Straight-sets share looks too high (79.9%).** Confirm whether
+  LiveTennis truncates `set_scores` on three-set matches before trusting
+  any set-count model.
+- **Full-suite `uv run pytest` cannot collect** (pre-existing): duplicate
+  test module basenames across `tests/ingestion`, `tests/signals`, and
+  `tests/tennis` collide without package `__init__.py` files. Per-directory
+  runs work. `tests/signals/test_predict_and_board.py::
+  test_cli_board_mapped_quote_buy_and_pass` also fails on `main` (MLS).
 
 ## Open / blocked
 

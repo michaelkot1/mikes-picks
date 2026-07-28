@@ -8,6 +8,7 @@ policy so post-kickoff rows never silently BUY.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Any
@@ -26,6 +27,7 @@ from tennis.models.registry import (
     needs_market_implied,
     needs_rankings,
 )
+from tennis.models.base import BinaryMatchModel
 from tennis.signals.edge import (
     EdgeComputationError,
     compute_board_edge,
@@ -47,6 +49,13 @@ LIVE_ORDERS_ENABLED = False
 
 _SCOREABLE = frozenset({"scheduled", "upcoming", "live", "in_progress"})
 _SCOREABLE_TRAIN_FINISHED = frozenset({"finished", "completed", "retired", "walkover"})
+
+_fitted_model_cache: dict[tuple[Any, ...], BinaryMatchModel] = {}
+
+
+def clear_fitted_model_cache() -> None:
+    """Drop cached fitted models (tests / forced refresh)."""
+    _fitted_model_cache.clear()
 
 
 @dataclass(frozen=True)
@@ -126,19 +135,26 @@ def assemble_board(
     market_repo = TennisMarketRepository(client)
     signal_repo = TennisSignalRepository(client)
 
-    all_matches = _load_all_tennis_matches(client)
+    all_matches, max_match_updated_at = _load_all_tennis_matches(client)
     finished = [m for m in all_matches if m.is_finished]
 
     rankings = _load_rankings_if_needed(client, version)
     implied = _build_implied_map_if_needed(
         client, market_repo, version, day, today_only
     )
+    cache_key = _model_cache_key(
+        version,
+        finished_count=len(finished),
+        max_match_updated_at=max_match_updated_at,
+        rankings=rankings,
+    )
     try:
-        model = fit_registered_model(
+        model = _fit_model_cached(
             version,
             finished,
             rankings=rankings,
             implied_by_match=implied,
+            cache_key=cache_key,
         )
     except UnknownModelVersionError:
         raise
@@ -167,6 +183,7 @@ def assemble_board(
     for m in finished_on_slate:
         score_targets.setdefault(m.id, m)
 
+    best_of_by_match = {m.id: m.best_of for m in all_matches}
     scheduled_match_records = {
         m.id: TennisMatchRecord(
             id=m.id,
@@ -175,8 +192,9 @@ def assemble_board(
             player_a_id=m.player_a_id,
             player_b_id=m.player_b_id,
             status=m.status,
-            surface=None,
+            surface=m.surface,
             set_scores=getattr(m, "set_scores", None),
+            best_of=best_of_by_match.get(m.id),
         )
         for m in score_targets.values()
     }
@@ -241,6 +259,7 @@ def assemble_board(
         kickoff = prediction.kickoff_at.isoformat()
         status = match_row.status if match_row else match_record.status
         set_scores = getattr(match_row, "set_scores", None) if match_row else None
+        winner_outcome = _winner_outcome(match_row)
 
         phase = classify_match_phase(
             now=clock,
@@ -274,6 +293,9 @@ def assemble_board(
                     policy_phase=str(patched["policy_phase"]),
                     snapshot_observed_at=None,
                     live_break_even=None,
+                    tournament_name=getattr(match_row, "tournament_name", None),
+                    surface=getattr(match_row, "surface", None),
+                    winner_outcome=winner_outcome,
                 )
             )
             continue
@@ -292,6 +314,9 @@ def assemble_board(
                 set_scores=set_scores,
                 phase=phase,
                 now=clock,
+                tournament_name=getattr(match_row, "tournament_name", None),
+                surface=getattr(match_row, "surface", None),
+                winner_outcome=winner_outcome,
             )
             if quote_ts is not None and (
                 quotes_as_of is None or quote_ts > quotes_as_of
@@ -330,6 +355,9 @@ def _board_row_tennis(
     set_scores: Any,
     phase: MatchPhase,
     now: datetime,
+    tournament_name: str | None = None,
+    surface: str | None = None,
+    winner_outcome: str | None = None,
 ) -> tuple[TennisBoardRow, datetime | None]:
     del now  # reserved for future staleness heuristics
     snaps = market_repo.load_snapshots_for_ticker(mapping.market_ticker)
@@ -377,6 +405,9 @@ def _board_row_tennis(
                     live_snap.observed_at.isoformat() if live_snap else None
                 ),
                 live_break_even=live_be,
+                tournament_name=tournament_name,
+                surface=surface,
+                winner_outcome=winner_outcome,
             ),
             quote_ts,
         )
@@ -414,6 +445,9 @@ def _board_row_tennis(
                 policy_phase=str(patched["policy_phase"]),
                 snapshot_observed_at=snapshot.observed_at.isoformat(),
                 live_break_even=live_be,
+                tournament_name=tournament_name,
+                surface=surface,
+                winner_outcome=winner_outcome,
             ),
             quote_ts,
         )
@@ -445,9 +479,84 @@ def _board_row_tennis(
             policy_phase=str(patched["policy_phase"]),
             snapshot_observed_at=snapshot.observed_at.isoformat(),
             live_break_even=live_be,
+            tournament_name=tournament_name,
+            surface=surface,
+            winner_outcome=winner_outcome,
         ),
         quote_ts,
     )
+
+
+def _winner_outcome(match_row: Any) -> str | None:
+    """Map a finished match's winner_player_id onto player_a / player_b."""
+    if match_row is None:
+        return None
+    winner = getattr(match_row, "winner_player_id", None)
+    if not winner:
+        return None
+    if str(winner) == str(match_row.player_a_id):
+        return "player_a"
+    if str(winner) == str(match_row.player_b_id):
+        return "player_b"
+    return None
+
+
+def _model_cache_key(
+    model_version: str,
+    *,
+    finished_count: int,
+    max_match_updated_at: datetime | None,
+    rankings: list[RankingRecord] | None,
+) -> tuple[Any, ...]:
+    updated_token = (
+        max_match_updated_at.isoformat()
+        if max_match_updated_at is not None
+        else ""
+    )
+    return (
+        model_version,
+        finished_count,
+        updated_token,
+        _rankings_digest(rankings),
+    )
+
+
+def _rankings_digest(rankings: list[RankingRecord] | None) -> str:
+    if not rankings:
+        return ""
+    parts = sorted(
+        (
+            row.player_id,
+            row.as_of_date.isoformat(),
+            row.tour,
+            str(row.rank),
+            row.captured_at.isoformat() if row.captured_at else "",
+        )
+        for row in rankings
+    )
+    payload = "|".join(":".join(part for part in row) for row in parts)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _fit_model_cached(
+    version: str,
+    finished: list[TennisMatchRecord],
+    *,
+    rankings: list[RankingRecord] | None,
+    implied_by_match: dict[str, float] | None,
+    cache_key: tuple[Any, ...],
+) -> BinaryMatchModel:
+    cached = _fitted_model_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    model = fit_registered_model(
+        version,
+        finished,
+        rankings=rankings,
+        implied_by_match=implied_by_match,
+    )
+    _fitted_model_cache[cache_key] = model
+    return model
 
 
 def _latest_snapshot(snapshots: list[MarketSnapshot]) -> MarketSnapshot | None:
@@ -521,7 +630,9 @@ def _build_implied_map_if_needed(
     return implied
 
 
-def _load_all_tennis_matches(client: Any) -> list[TennisMatchRecord]:
+def _load_all_tennis_matches(
+    client: Any,
+) -> tuple[list[TennisMatchRecord], datetime | None]:
     rows: list[dict[str, Any]] = []
     start = 0
     page = 1000
@@ -537,7 +648,15 @@ def _load_all_tennis_matches(client: Any) -> list[TennisMatchRecord]:
         if len(batch) < page:
             break
         start += page
-    return [
+    max_updated: datetime | None = None
+    for row in rows:
+        updated_raw = row.get("updated_at")
+        if not updated_raw:
+            continue
+        updated = _parse_dt_safe(updated_raw)
+        if max_updated is None or updated > max_updated:
+            max_updated = updated
+    records = [
         TennisMatchRecord(
             id=str(row["id"]),
             season=int(
@@ -554,9 +673,11 @@ def _load_all_tennis_matches(client: Any) -> list[TennisMatchRecord]:
             ),
             is_retirement=bool(row.get("is_retirement") or False),
             is_walkover=bool(row.get("is_walkover") or False),
+            best_of=_optional_int(row.get("best_of")),
         )
         for row in rows
     ]
+    return records, max_updated
 
 
 def _player_display_names(client: Any) -> dict[str, str]:
@@ -598,6 +719,15 @@ def _mapping_from_row(row: dict[str, Any]) -> TennisMarketMatchMapping:
         mapping_note=row.get("mapping_note"),
         is_primary=True,
     )
+
+
+def _optional_int(value: Any) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _parse_dt_safe(value: Any) -> datetime:

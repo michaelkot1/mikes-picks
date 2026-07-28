@@ -3,9 +3,10 @@
 Every input below is knowable before match start because it is derived only
 from finished prior matches whose ``scheduled_start_at`` is strictly earlier
 than the row's ``as_of_at`` (``scheduled_start_at - 1µs``), plus rankings
-with ``as_of_date`` strictly before the match calendar date:
+whose snapshot was captured strictly before kickoff (see
+``ranking_known_before``):
 
-* ranking gap: latest official rank per player before match date (null OK);
+* ranking gap: latest official rank per player known before kickoff (null OK);
 * surface: scheduled surface of the target match;
 * H2H: prior clean meetings between the two players;
 * recent form: trailing clean wins / matches;
@@ -41,6 +42,8 @@ class TennisMatchRecord:
     winner_player_id: str | None = None
     is_retirement: bool = False
     is_walkover: bool = False
+    # 3 or 5 when the provider reported a format; None when unknown.
+    best_of: int | None = None
 
     @property
     def counts_for_strength(self) -> bool:
@@ -63,6 +66,21 @@ class RankingRecord:
     tour: str
     rank: int
     points: int | None = None
+    captured_at: datetime | None = None
+
+
+def ranking_known_before(row: RankingRecord, kickoff_at: datetime) -> bool:
+    """Whether one ranking row was knowable before ``kickoff_at``.
+
+    ``captured_at`` is when ingestion wrote the row's current values, so a
+    snapshot taken earlier the same day is legitimately available to a later
+    kickoff. Without a capture instant we cannot prove the snapshot predates
+    the match, so fall back to the strict calendar rule.
+    """
+    kickoff = _as_utc(kickoff_at)
+    if row.captured_at is not None:
+        return _as_utc(row.captured_at) < kickoff
+    return row.as_of_date < kickoff.date()
 
 
 @dataclass(frozen=True)
@@ -168,11 +186,11 @@ def _build_row(
 
     a_rank = _latest_rank(
         ranking_index.get(target.player_a_id, []),
-        before=_as_utc(target.scheduled_start_at).date(),
+        kickoff_at=target.scheduled_start_at,
     )
     b_rank = _latest_rank(
         ranking_index.get(target.player_b_id, []),
-        before=_as_utc(target.scheduled_start_at).date(),
+        kickoff_at=target.scheduled_start_at,
     )
     ranking_gap = (
         None if a_rank is None or b_rank is None else a_rank - b_rank
@@ -288,8 +306,8 @@ def _index_rankings(
     return indexed
 
 
-def _latest_rank(rows: list[RankingRecord], *, before: date) -> int | None:
-    eligible = [row for row in rows if row.as_of_date < before]
+def _latest_rank(rows: list[RankingRecord], *, kickoff_at: datetime) -> int | None:
+    eligible = [row for row in rows if ranking_known_before(row, kickoff_at)]
     if not eligible:
         return None
     return eligible[-1].rank

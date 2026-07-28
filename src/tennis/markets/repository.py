@@ -87,7 +87,8 @@ class TennisMarketRepository:
         eq_filters: dict[str, Any] | None = None
         rows = self._paginate(
             "tennis_matches",
-            "id,scheduled_start_at,player_a_id,player_b_id,status,set_scores",
+            "id,scheduled_start_at,player_a_id,player_b_id,status,set_scores,"
+            "tournament_name,surface,winner_player_id",
             eq_filters=eq_filters,
             order_by=("scheduled_start_at", False),
         )
@@ -99,6 +100,9 @@ class TennisMarketRepository:
                 player_b_id=str(row["player_b_id"]),
                 status=str(row["status"]),
                 set_scores=row.get("set_scores"),
+                tournament_name=_optional_text(row.get("tournament_name")),
+                surface=_optional_text(row.get("surface")),
+                winner_player_id=_optional_text(row.get("winner_player_id")),
             )
             for row in rows
         ]
@@ -193,6 +197,13 @@ def _optional_decimal(value: object) -> Decimal | None:
     if value is None:
         return None
     return Decimal(str(value))
+
+
+def _optional_text(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
 
 
 def _parse_datetime(value: object) -> datetime:

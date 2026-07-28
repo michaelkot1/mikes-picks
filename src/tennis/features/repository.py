@@ -6,7 +6,7 @@ Supabase caps responses at 1000 rows by default, so ``load_matches`` and
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Protocol
 
 from tennis.features.builder import FeatureRow, RankingRecord, TennisMatchRecord
@@ -43,7 +43,7 @@ class TennisFeatureRepository:
             "tennis_matches",
             "id,season,scheduled_start_at,player_a_id,player_b_id,"
             "status,surface,set_scores,winner_player_id,"
-            "is_retirement,is_walkover",
+            "is_retirement,is_walkover,best_of",
             order_columns=("scheduled_start_at", "id"),
         )
         return [
@@ -59,14 +59,17 @@ class TennisFeatureRepository:
                 winner_player_id=_optional_str(row.get("winner_player_id")),
                 is_retirement=bool(row.get("is_retirement") or False),
                 is_walkover=bool(row.get("is_walkover") or False),
+                best_of=_optional_int(row.get("best_of")),
             )
             for row in rows
         ]
 
     def load_rankings(self) -> list[RankingRecord]:
+        # Prefer explicit ``captured_at`` (ingest instant); fall back to
+        # ``updated_at`` for rows written before T9-F4.
         rows = self._paginate(
             "tennis_rankings",
-            "player_id,as_of_date,tour,rank,points",
+            "player_id,as_of_date,tour,rank,points,captured_at,updated_at",
             order_columns=("as_of_date", "player_id"),
         )
         return [
@@ -76,6 +79,7 @@ class TennisFeatureRepository:
                 tour=str(row["tour"]),
                 rank=int(row["rank"]),
                 points=_optional_int(row.get("points")),
+                captured_at=_ranking_capture_instant(row),
             )
             for row in rows
         ]
@@ -140,6 +144,21 @@ def _parse_date(value: object) -> date:
     if not isinstance(value, str):
         raise ValueError(f"expected ISO date, got {value!r}")
     return date.fromisoformat(value[:10])
+
+
+def _ranking_capture_instant(row: dict[str, Any]) -> datetime | None:
+    explicit = _optional_datetime(row.get("captured_at"))
+    if explicit is not None:
+        return explicit
+    return _optional_datetime(row.get("updated_at"))
+
+
+def _optional_datetime(value: object) -> datetime | None:
+    if value is None:
+        return None
+    parsed = _parse_datetime(value)
+    # Postgres timestamptz columns are UTC; naive values come from fixtures.
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def _optional_int(value: object) -> int | None:

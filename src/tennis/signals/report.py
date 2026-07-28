@@ -68,6 +68,9 @@ class TennisBoardRow:
     policy_phase: str | None = None
     snapshot_observed_at: str | None = None
     live_break_even: float | None = None
+    tournament_name: str | None = None
+    surface: str | None = None
+    winner_outcome: str | None = None  # "player_a" | "player_b" when known
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -88,6 +91,9 @@ class TennisBoardRow:
             "policy_phase": self.policy_phase,
             "snapshot_observed_at": self.snapshot_observed_at,
             "live_break_even": self.live_break_even,
+            "tournament_name": self.tournament_name,
+            "surface": self.surface,
+            "winner_outcome": self.winner_outcome,
         }
 
 
@@ -109,6 +115,9 @@ _BOARD_COLUMNS = (
     "policy_phase",
     "snapshot_observed_at",
     "live_break_even",
+    "tournament_name",
+    "surface",
+    "winner_outcome",
 )
 
 

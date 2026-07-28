@@ -6,6 +6,8 @@ import json
 from datetime import datetime, timezone
 from decimal import Decimal
 
+import pytest
+
 from settings import Settings
 from tennis.signals.cli import LIVE_ORDERS_ENABLED, build_parser, main
 from tennis.signals.models import Prediction
@@ -689,3 +691,127 @@ def test_execute_empty_predictions(capsys) -> None:
     assert result["mode"] == "dry_run"
     assert result["orders"] == []
     assert result["tennis_live_orders"] is False
+
+
+def _seed_set_score_fixture(client: FakeTennisSupabaseClient) -> None:
+    """History before the target day plus one scheduled match on the day."""
+    straight = [{"set": 1, "a": 6, "b": 4}, {"set": 2, "a": 6, "b": 3}]
+    decider = [
+        {"set": 1, "a": 6, "b": 4},
+        {"set": 2, "a": 3, "b": 6},
+        {"set": 3, "a": 4, "b": 6},
+    ]
+    for index in range(30):
+        day = 1 + index % 27
+        client.tables["tennis_matches"].append(
+            {
+                "id": f"hist-{index:02d}",
+                "season": 2026,
+                "scheduled_start_at": f"2026-07-{day:02d}T10:00:00Z",
+                "player_a_id": "pa",
+                "player_b_id": "pb",
+                "status": "completed",
+                "set_scores": decider if index % 3 == 0 else straight,
+                "winner_player_id": "pb" if index % 3 == 0 else "pa",
+                "best_of": 3,
+            }
+        )
+    client.tables["tennis_matches"].append(
+        {
+            "id": "today-1",
+            "season": 2026,
+            "scheduled_start_at": "2026-07-28T15:00:00Z",
+            "player_a_id": "pa",
+            "player_b_id": "pb",
+            "status": "scheduled",
+            "best_of": 3,
+        }
+    )
+    # A second slate match with a player who has no history → must skip.
+    client.tables["tennis_matches"].append(
+        {
+            "id": "today-2",
+            "season": 2026,
+            "scheduled_start_at": "2026-07-28T17:00:00Z",
+            "player_a_id": "pa",
+            "player_b_id": "unknown",
+            "status": "scheduled",
+            "best_of": 3,
+        }
+    )
+    client.tables["tennis_player_aliases"].extend(
+        [
+            {"player_id": "pa", "name": "Player A"},
+            {"player_id": "pb", "name": "Player B"},
+        ]
+    )
+
+
+def test_set_score_subcommand_predicts_slate(capsys) -> None:
+    client = FakeTennisSupabaseClient()
+    _seed_set_score_fixture(client)
+    code = main(
+        ["set-score", "--today", "2026-07-28", "--include-skips"],
+        client=client,
+        settings=_settings(),
+    )
+    assert code == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["command"] == "set-score"
+    assert result["model_version"] == "tennis-setscore-elo-v1"
+    assert result["today"] == "2026-07-28"
+    assert result["slate_matches"] == 2
+    assert result["predicted"] == 1
+    assert result["skipped"] == 1
+    assert result["skipped_by_reason"] == {"insufficient_history": 1}
+    assert result["persisted"] is False
+    assert result["live_orders"] is False
+
+    row = result["predictions"][0]
+    assert row["match_id"] == "today-1"
+    assert row["player_a"] == "Player A"
+    assert row["most_likely_scoreline"] in {"2-0", "2-1", "1-2", "0-2"}
+    assert sum(row[key] for key in ("p_2_0", "p_2_1", "p_1_2", "p_0_2")) == pytest.approx(
+        1.0, abs=1e-3
+    )
+    assert result["skips"][0]["match_id"] == "today-2"
+
+
+def test_set_score_history_excludes_the_target_day(capsys) -> None:
+    """Same-day results must never enter the fit (no leakage)."""
+    client = FakeTennisSupabaseClient()
+    _seed_set_score_fixture(client)
+    client.tables["tennis_matches"].append(
+        {
+            "id": "today-finished",
+            "season": 2026,
+            "scheduled_start_at": "2026-07-28T09:00:00Z",
+            "player_a_id": "pa",
+            "player_b_id": "pb",
+            "status": "completed",
+            "set_scores": [{"set": 1, "a": 6, "b": 0}, {"set": 2, "a": 6, "b": 0}],
+            "winner_player_id": "pa",
+            "best_of": 3,
+        }
+    )
+    code = main(
+        ["set-score", "--today", "2026-07-28"], client=client, settings=_settings()
+    )
+    assert code == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["history_matches"] == 30
+    assert result["slate_matches"] == 3
+
+
+def test_set_score_writes_csv(tmp_path, capsys) -> None:
+    client = FakeTennisSupabaseClient()
+    _seed_set_score_fixture(client)
+    target = tmp_path / "boards" / "set_score.csv"
+    code = main(
+        ["set-score", "--today", "2026-07-28", "--csv", str(target)],
+        client=client,
+        settings=_settings(),
+    )
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["csv"] == str(target)
+    assert "most_likely_scoreline" in target.read_text(encoding="utf-8")
